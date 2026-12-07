@@ -46,6 +46,7 @@ internal class VoicePanel(
     private var active = false
     private var generation = 0
     private var wakeMode = false
+    private lateinit var surface: View
     private val orb = VoiceOrb(context)
     private val title = display("Assistant vocal", 23f, Palette.text)
     private val status = display("Dis une commande Android.", 15f, Palette.muted).apply { maxLines = 7 }
@@ -116,6 +117,7 @@ internal class VoicePanel(
             }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
         val width = if (resources.configuration.screenWidthDp >= 600) dp(560) else -1
+        surface = card
         addView(card, LayoutParams(width, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(12), dp(8), dp(12), dp(12))
         })
@@ -155,7 +157,17 @@ internal class VoicePanel(
         orb.listening(false)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return
+        surface.alpha = 0f
+        surface.translationY = dp(16).toFloat()
+        surface.animate().alpha(1f).translationY(0f).setDuration(180)
+            .setInterpolator(AccelerateDecelerateInterpolator()).start()
+    }
+
     override fun onDetachedFromWindow() {
+        surface.animate().cancel()
         deactivate()
         super.onDetachedFromWindow()
     }
