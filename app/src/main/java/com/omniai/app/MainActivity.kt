@@ -54,11 +54,15 @@ class MainActivity : Activity() {
     private var conversation: String? = null
     private var composer: EditText? = null
     private var draft = ""
+    private var photoOutput: java.io.File? = null
     private class AssistantState {
         var activity: MainActivity? = null
         var sending = false
         var generatingLocally = false
         var task: AssistantOperation? = null
+        var image: java.io.File? = null
+        val visualTurns = mutableListOf<Pair<String, String>>()
+        var imageLoad = 0
     }
 
     private lateinit var assistantState: AssistantState
@@ -85,7 +89,7 @@ class MainActivity : Activity() {
             } else if (statusView != null && cloud.status != observedStatus) {
                 observedStatus = cloud.status
                 statusView?.text = observedStatus
-            } else if (tab == "account" && page == "local_ai" && displayedModelState != modelState()) {
+            } else if ((tab == "account" && page == "local_ai" || assistantState.image != null) && displayedModelState != modelState()) {
                 render()
             }
             main.postDelayed(this, 750)
@@ -107,6 +111,7 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         tab = savedInstanceState?.getString("tab") ?: "assistant"
         page = savedInstanceState?.getString("page").orEmpty()
+        photoOutput = savedInstanceState?.getString("camera_file")?.let({ java.io.File(it) })
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
         firstRun = !localConfig.getBoolean("access_guide_seen", false)
         if (firstRun && savedInstanceState == null) {
@@ -158,6 +163,7 @@ class MainActivity : Activity() {
         outState.putBoolean("allChats", allChats)
         outState.putString("conversation", conversation)
         outState.putString("draft", draft)
+        outState.putString("camera_file", photoOutput?.absolutePath)
         outState.putString("pickerOwner", pickerOwner)
         outState.putString("voiceOwner", voiceTarget?.first)
         outState.putString("voiceChat", voiceTarget?.second)
@@ -168,6 +174,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (assistantState.activity === this) assistantState.activity = null
+        if (!isChangingConfigurations) {
+            clearVisual()
+            photoOutput?.delete()
+        }
         main.removeCallbacksAndMessages(null)
         assistantWorker.shutdown()
         speech?.shutdown()
@@ -301,6 +311,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearConversation() {
+        clearVisual()
         conversation = null
         draft = ""
         chatCount = 80
@@ -315,32 +326,12 @@ class MainActivity : Activity() {
             else conversations.forEach { conversationRow(it) }
             return
         }
-        val hero = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = neonPanel(20, strong = true)
-            setPadding(dp(15), dp(14), dp(14), dp(14))
-            addView(Glyph(this@MainActivity, Icon.CHAT, Palette.cyan), dp(38), dp(38))
-            val copy = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), 0, dp(8), 0)
-                addView(displayText("Nouvelle conversation", 21f, Palette.text, medium = true))
-                addView(displayText("Démarre une discussion avec OMNIAI", 13f))
-            }
-            addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(iconButton(Icon.CHEVRON, "Nouvelle conversation", primary = true) { openConversation() }, dp(48), dp(48))
-            setOnClickListener { openConversation() }
-        }
-        panel.addView(hero, -1, -2)
-        rowButton("Toutes les conversations", Icon.CHAT) {
-            allChats = true
-            render()
-        }
+        label("Que puis-je faire pour toi ?", large = true)
         panel.addView(composerCard(null), LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(7)
-            bottomMargin = dp(6)
+            topMargin = dp(10)
+            bottomMargin = dp(16)
         })
-        sectionHeading("Actions rapides", Icon.SPARK)
-        quickActions()
+        showVisualTurns()
         gap()
         sectionHeading("Conversations récentes", Icon.CLOCK, if (conversations.isNotEmpty()) "Voir tout" else null)
         if (conversations.isEmpty()) label("Aucune conversation pour le moment.")
@@ -442,7 +433,7 @@ class MainActivity : Activity() {
 
     private fun chatScreen(chat: LocalRow) {
         val messages = messages(owner, chat.id)
-        if (messages.isEmpty()) {
+        if (messages.isEmpty() && assistantState.visualTurns.isEmpty()) {
             val location = if (cloud.syncAllowed(chat.owner, true)) "Synchronisation des conversations activée."
                 else "Cette conversation est conservée sur cet appareil."
             emptyChat(panel, "De quoi parle-t-on ?", "$location\nEssaie « Calcule 12 × 8 » ou « Recherche sur Internet : la Seine ». Le Web s’ouvre dans le navigateur. « Recherche sur Wikipédia » affiche les sources ici.")
@@ -453,6 +444,7 @@ class MainActivity : Activity() {
             render()
         }
         messages.takeLast(chatCount).forEach { appendBubble(it) }
+        showVisualTurns()
         val feedback = chatFeedback?.takeIf { it.conversation == chat.id }
         val lastIsUser = messages.lastOrNull()?.data?.optString("role") == "user"
         val retryAt = if (lastIsUser || feedback?.retryAfterNotice == true) {
@@ -519,6 +511,25 @@ class MainActivity : Activity() {
             background = neonPanel(20)
             setPadding(dp(8), dp(6), dp(8), dp(7))
         }
+        assistantState.image?.let { file ->
+            val preview = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(android.widget.ImageView(this@MainActivity).apply {
+                    val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                    setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.absolutePath, options))
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    contentDescription = "Image jointe"
+                }, dp(45), dp(45))
+                addView(displayText("Image · analyse locale", 13f, Palette.cyan).apply {
+                    setPadding(dp(8), 0, dp(8), 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(iconButton(Icon.BACK, "Retirer l’image") {
+                    clearVisual()
+                    render(bottom = true)
+                }, dp(48), dp(48))
+            }
+            footer.addView(preview, -1, -2)
+        }
         val controls = LinearLayout(this).apply {
             gravity = Gravity.BOTTOM
             setPadding(dp(2), dp(2), dp(2), dp(2))
@@ -533,10 +544,6 @@ class MainActivity : Activity() {
         }
         composer = input
         controls.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(iconButton(Icon.MIC, "Dicter un message") {
-            draft = input.text.toString()
-            if (chat == null) openConversation(dictation = true) else dictate()
-        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
         val wasSending = sending
         controls.addView(iconButton(Icon.SEND, if (wasSending) "Arrêter la réponse" else "Envoyer", primary = true) {
             if (wasSending) {
@@ -548,12 +555,48 @@ class MainActivity : Activity() {
                 return@iconButton
             }
             val message = input.text.toString().trim()
-            if (message.isNotEmpty()) {
-                if (chat == null) openConversation(message) else submit(chat, message)
+            val image = assistantState.image
+            if (image != null) {
+                sendVisual(image, message.ifEmpty { "Que vois-tu sur cette image ?" })
+            } else if (message.isNotEmpty()) {
+                val action = VoiceCommands.parse(message)?.singleOrNull()
+                if (action is VoiceCommand.Draft) {
+                    draft = ""
+                    render(bottom = true)
+                    VoiceActionRunner(this, ::startActivity).perform(action)
+                } else if (chat == null) openConversation(message) else submit(chat, message)
             }
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
         footer.addView(controls, -1, -2)
+        footer.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(iconButton(Icon.PHOTO, "Joindre une image") {
+                runCatching { startActivityForResult(imagePicker(), CHAT_IMAGE) }
+                    .onFailure { notice("Le sélecteur d’images est indisponible.") }
+            }.apply { isEnabled = !sending }, dp(44), dp(46))
+            addView(iconButton(Icon.CAMERA, "Prendre une photo") {
+                runCatching { takeChatPhoto(CHAT_CAMERA) }.onSuccess { photoOutput = it }
+                    .onFailure { notice("L’application Appareil photo est indisponible.") }
+            }.apply { isEnabled = !sending }, dp(44), dp(46))
+            addView(iconButton(Icon.FOLDER, "Analyser un document") { openDocumentAnalysis() }, dp(44), dp(46))
+            addView(Space(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(iconButton(Icon.MIC, "Ouvrir le mode vocal", primary = true) {
+                startActivity(Intent(this@MainActivity, VoiceToolActivity::class.java).apply {
+                    assistantState.image?.let { putExtra("chat_image", it.absolutePath) }
+                })
+            }.apply {
+                setOnLongClickListener {
+                    confirm("Utiliser la dictée de ton appareil ? Le moteur Android peut avoir besoin d’Internet. Le mode vocal OMNIAI utilise la reconnaissance locale.") {
+                        if (chat == null) openConversation(dictation = true) else dictate()
+                    }
+                    true
+                }
+            }, dp(46), dp(46))
+        }, -1, -2)
+        displayedModelState = modelState()
         val mode = when {
+            localAi.isDownloading && assistantState.image != null -> localAi.status ?: "Téléchargement du modèle…"
+            assistantState.image != null && !localAi.visionReady -> "Activer la vision locale"
             generatingLocally -> "Chargement du modèle et génération sur l’appareil…"
             sending -> "Réponse en cours…"
             chat != null && chatFeedback?.conversation == chat.id -> chatFeedback?.message.orEmpty()
@@ -568,13 +611,86 @@ class MainActivity : Activity() {
             setPadding(dp(7), dp(7), 0, 0)
             if (!sending && localAi.supported) {
                 setTextColor(Palette.cyan)
-                setOnClickListener { openLocalAi() }
+                setOnClickListener {
+                    if (assistantState.image != null && !localAi.visionReady && !localAi.isDownloading) sendVisual(assistantState.image!!, "")
+                    else openLocalAi()
+                }
             } else if (!sending && owner == GUEST && !useAppsScript()) {
                 setTextColor(Palette.cyan)
                 setOnClickListener { switchTab("account") }
             }
         })
         return footer
+    }
+
+    private fun clearVisual() {
+        assistantState.imageLoad++
+        assistantState.image?.let {
+            assistantState.task?.cancel()
+            assistantState.task = null
+            assistantState.sending = false
+            assistantState.generatingLocally = false
+            it.delete()
+        }
+        assistantState.image = null
+        assistantState.visualTurns.clear()
+    }
+
+    private fun showVisualTurns() {
+        assistantState.visualTurns.forEach { (question, answer) ->
+            label(question, strong = true)
+            label(answer, selectable = true)
+        }
+    }
+
+    private fun receiveImage(uri: android.net.Uri, camera: java.io.File? = null) {
+        assistantState.imageLoad += 1
+        val request = assistantState.imageLoad
+        assistantWorker.execute {
+            val result = runCatching { prepareVisionImage(applicationContext, uri) }
+            camera?.delete()
+            Handler(Looper.getMainLooper()).post {
+                val activity = assistantState.activity
+                val file = result.getOrNull()
+                if (request != assistantState.imageLoad || activity == null) file?.delete()
+                else with(activity) {
+                    if (file == null) notice("Cette image ne peut pas être ouverte.")
+                    else {
+                        clearVisual()
+                        assistantState.image = file
+                        render(bottom = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendVisual(file: java.io.File, question: String) {
+        if (!localAi.visionReady) {
+            confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) 205 else 738} Mo. Les images restent sur ton appareil.") {
+                localAi.download(vision = true)
+                render(bottom = true)
+            }
+            return
+        }
+        if (sending) return
+        draft = ""
+        val previous = assistantState.visualTurns.lastOrNull()?.let { "${it.first} : ${it.second}" }.orEmpty()
+        assistantState.sending = true
+        assistantState.generatingLocally = true
+        assistantState.task = localAi.look(file, visionQuestion(question, previous)) { result ->
+            assistantState.sending = false
+            assistantState.generatingLocally = false
+            assistantState.task = null
+            if (assistantState.image == file) {
+                assistantState.visualTurns.add(question to result.getOrElse {
+                    "La vision locale n’a pas pu analyser cette image."
+                })
+                if (assistantState.visualTurns.size > 8) assistantState.visualTurns.removeAt(0)
+            }
+            assistantState.activity?.render(bottom = true)
+        }
+        render(bottom = true)
     }
 
     private fun openConversation(message: String? = null, dictation: Boolean = false) {
@@ -777,7 +893,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun modelState() = Triple(localAi.ready, localAi.isDownloading, localAi.status)
+    private fun modelState() = Triple(localAi.visionReady, localAi.isDownloading, localAi.status)
 
     private fun openLocalAi() {
         draft = composer?.text?.toString() ?: draft
@@ -798,13 +914,15 @@ class MainActivity : Activity() {
             label(localAi.status ?: "Préparation du modèle…")
             button("Interrompre le téléchargement") { localAi.cancelDownload() }
         } else if (localAi.ready) {
-            label("Installé. Les réponses sont générées sur cet appareil.")
+            label(if (localAi.visionReady) "Texte et vision installés." else "Moteur texte installé.")
+            if (!localAi.visionReady) button("Ajouter la vision · 205 Mo", primary = true) { localAi.download(vision = true) }
             button("Retirer le modèle") {
                 confirm("Retirer le modèle IA de cet appareil ?") { localAi.remove() }
             }
         } else {
             label(localAi.status ?: "Après le téléchargement, tu peux discuter hors ligne dans OMNIAI.")
-            button("Télécharger le modèle · " + LocalAi.MODEL_SIZE_MB + " Mo", primary = true) { localAi.download() }
+            button("Installer texte et vision · 738 Mo", primary = true) { localAi.download(vision = true) }
+            button("Installer le texte seul · 533 Mo") { localAi.download() }
         }
     }
 
@@ -1014,8 +1132,7 @@ class MainActivity : Activity() {
         gap()
         label("Réglages rapides", strong = true)
         rowButton("Ouvrir les paramètres Android", Icon.SETTINGS) { launchAction("settings", Settings.ACTION_SETTINGS) }
-        rowButton("Paramètres Wi-Fi", Icon.WIFI) { launchAction("wifi", Settings.ACTION_WIFI_SETTINGS) }
-        rowButton("Paramètres Bluetooth", Icon.BLUETOOTH) { launchAction("bluetooth", Settings.ACTION_BLUETOOTH_SETTINGS) }
+        quickActions()
         gap()
         label("Sur cet appareil", strong = true)
         rowButton("Routines", Icon.ANDROID) {
@@ -1052,12 +1169,12 @@ class MainActivity : Activity() {
         accessRow(Icon.ANDROID, "Assistant par défaut", "Geste ou appui long sur Accueil, selon Android",
             if (hasAssistantRole()) "Sélectionné" else "Non sélectionné") { requestAssistantRole() }
         val screenEnabled = isScreenContextEnabled(this)
-        accessRow(Icon.SPARK, "Analyse de l’écran", "Texte visible que l’application partage avec Android",
+        accessRow(Icon.SPARK, "Analyse de l’écran", "Contexte et capture ponctuelle autorisés par Android",
             if (screenEnabled) "Activée" else "Désactivée") {
             if (screenEnabled) {
                 setScreenContextEnabled(this, false)
                 render()
-            } else confirm("Autoriser la lecture du contexte fourni par Android quand l’assistant est ouvert ? L’analyse reste sur cet appareil.") {
+            } else confirm("Autoriser la lecture du contexte fourni par Android quand l’assistant est ouvert ? Le bouton Écran peut demander une capture ponctuelle à Android. L’analyse reste sur cet appareil.") {
                 setScreenContextEnabled(this, true)
                 render()
             }
@@ -1218,6 +1335,16 @@ class MainActivity : Activity() {
             render()
             if (resultCode == RESULT_OK) notice("Assistant Android configuré.")
         }
+        if (requestCode == CHAT_CAMERA) {
+            val file = photoOutput
+            photoOutput = null
+            if (file != null) {
+                if (resultCode == RESULT_OK && file.length() > 0L) {
+                    receiveImage(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file), file)
+                } else file.delete()
+            }
+        }
+        if (requestCode == CHAT_IMAGE && resultCode == RESULT_OK) result?.data?.let(::receivePickedImage)
         if (requestCode == DOCUMENT_REQUEST) importDocument(resultCode, result?.data)
         if (requestCode != VOICE_REQUEST) return
         val target = voiceTarget
@@ -1229,6 +1356,8 @@ class MainActivity : Activity() {
         current.setText(listOf(typed, text).filter { it.isNotEmpty() }.joinToString(" "))
         current.setSelection(current.length())
     }
+
+    private fun receivePickedImage(uri: android.net.Uri) = receiveImage(uri)
 
     private fun speak(text: String, language: String) {
         fun play() {
@@ -1374,6 +1503,8 @@ class MainActivity : Activity() {
     internal fun gap() { panel.addView(Space(this), -1, dp(10)) }
 
     private companion object {
+        const val CHAT_IMAGE = 45
+        const val CHAT_CAMERA = 46
         const val VOICE_REQUEST = 20
         const val ASSISTANT_ROLE_REQUEST = 22
     }

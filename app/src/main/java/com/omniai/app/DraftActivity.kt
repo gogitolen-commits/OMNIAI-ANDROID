@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
-import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
+import android.app.AlertDialog
 import android.text.InputFilter
 import android.text.InputType
 import android.widget.Button
@@ -23,6 +25,9 @@ class DraftActivity : Activity() {
     private lateinit var phone: EditText
     private var text: EditText? = null
     private var channel = "sms"
+    private var mic: SpeechRecognizer? = null
+    private var rewrite: AssistantOperation? = null
+    private lateinit var activityStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,13 +75,19 @@ class DraftActivity : Activity() {
             text = field("Texte du message", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 2000)
                 .apply { setText(intent.getStringExtra("draft").orEmpty()) }
                 .also { panel.addView(it) }
-            addButton(panel, "Dicter le texte") { dictate() }
+            addButton(panel, "Remplacer le texte par la voix") { dictate() }
+            addButton(panel, "Reformuler sur cet appareil") { reformulate() }
         }
         addButton(panel, when (channel) {
             "whatsapp" -> "Ouvrir dans WhatsApp"
             "call" -> "Ouvrir le composeur"
             else -> "Ouvrir dans Messages"
         }, primary = true) { handoff() }
+        activityStatus = TextView(this).apply {
+            setTextColor(Palette.cyan)
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        panel.addView(activityStatus)
         addButton(panel, "Annuler") { finish() }
         setContentView(root)
     }
@@ -126,32 +137,94 @@ class DraftActivity : Activity() {
     }
 
     private fun dictate() {
-        val recognizer = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        try {
-            startActivityForResult(recognizer, DICTATION)
-        } catch (_: ActivityNotFoundException) {
-            notice("La dictée Android est indisponible.")
-        } catch (_: SecurityException) {
-            notice("Android a refusé l’ouverture de la dictée.")
+        if (!hasMicrophone(this)) {
+            configureRuntimeAccess(AppAccess.MICROPHONE)
+            return
         }
+        if (mic != null) {
+            stopDictation()
+            return
+        }
+        val current = runCatching { privateVoiceRecognizer(this) }.getOrNull()
+        if (current == null) {
+            notice("La dictée locale n’est pas disponible. Tu peux modifier le texte.")
+            return
+        }
+        mic = current
+        activityStatus.text = "● Micro local actif · dicte le texte corrigé"
+        current.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            override fun onError(error: Int) {
+                if (mic === current) {
+                    stopDictation()
+                    notice("La dictée locale n’a pas abouti.")
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                if (mic !== current) return
+                val replacement = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                stopDictation()
+                if (!replacement.isNullOrBlank()) text?.setText(replacement)
+            }
+        })
+        runCatching { current.startListening(recognitionIntent()) }.onFailure { stopDictation() }
+    }
+
+    private fun stopDictation() {
+        val previous = mic
+        mic = null
+        previous?.cancel()
+        previous?.destroy()
+        activityStatus.text = ""
+    }
+
+    private fun reformulate() {
+        val original = text?.text?.toString()?.trim().orEmpty()
+        if (original.isBlank() || rewrite != null) return
+        val ai = (application as OmniaiApplication).localAi
+        if (!ai.ready) {
+            notice("Installe le modèle local depuis OMNIAI pour reformuler.")
+            return
+        }
+        activityStatus.text = "Reformulation en cours…"
+        rewrite = ai.generate(rewriteMessagePrompt(original), 112) {
+            rewrite = null
+            if (isFinishing || isDestroyed) return@generate
+            activityStatus.text = ""
+            it.onSuccess { proposal ->
+                AlertDialog.Builder(this).setTitle("Reformulation proposée")
+                    .setMessage(proposal.take(2000))
+                    .setNegativeButton("Garder mon texte", null)
+                    .setPositiveButton("Utiliser") { _, _ -> text?.setText(proposal.take(2000)) }
+                    .show()
+            }.onFailure { notice("La reformulation a échoué. Ton brouillon est disponible.") }
+        }
+    }
+
+    override fun onStop() {
+        stopDictation()
+        rewrite?.cancel()
+        rewrite = null
+        super.onStop()
     }
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
         if (result != RESULT_OK) return
-        if (request == DICTATION) {
-            val dictated = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
-            text?.append(if (text?.length() == 0) dictated else " $dictated")
-        }
         if (request == PICK) {
             val uri = data?.data?.takeIf { it.scheme == "content" } ?: return
             val column = ContactsContract.CommonDataKinds.Phone.NUMBER
+            val normalized = ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER
             val selected = try {
-                contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0) else null
+                contentResolver.query(uri, arrayOf(column, normalized), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(1)?.takeIf { number -> number.startsWith("+") } ?: it.getString(0)
+                    else null
                 }
             } catch (_: RuntimeException) {
                 null
@@ -189,7 +262,6 @@ class DraftActivity : Activity() {
 
     companion object {
         private const val PICK = 30
-        private const val DICTATION = 31
     }
 }
 

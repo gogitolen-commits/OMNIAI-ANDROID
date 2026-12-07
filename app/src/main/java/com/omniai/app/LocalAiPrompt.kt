@@ -76,6 +76,7 @@ internal fun looksLikeAndroidRequest(utterance: String): Boolean {
 }
 
 internal fun isScreenRequest(normalized: String): Boolean {
+    if (normalized.startsWith("regarde cet ecran") || normalized.startsWith("analyse visuellement")) return true
     if (normalized.startsWith("que vois") || normalized.startsWith("qu est ce que tu vois")) return true
     if (Regex("^explique (?:cette|l) erreur\\b").containsMatchIn(normalized)) return true
     if (Regex("\\b(sur|dans|de) (cet|cette|mon|l) (ecran|page affichee|page)\\b").containsMatchIn(normalized)) return true
@@ -148,3 +149,8 @@ internal fun matchesSpokenDraft(utterance: String, draft: VoiceCommand.Draft): B
         else -> false
     }
 }
+
+internal fun rewriteMessagePrompt(content: String): String =
+    "<|im_start|>system\nRéécris ce brouillon de SMS de façon naturelle en français. Conserve tous les faits, " +
+        "les noms et l’intention. N’ajoute aucune promesse ni explication. Donne seulement le nouveau brouillon.<|im_end|>\n" +
+        "<|im_start|>user\n" + cleanForModel(content, 2000) + "<|im_end|>\n" + NON_THINKING_START
