@@ -1,8 +1,50 @@
 # OMNIAI Android
 
-Petite application Android OMNIAI (raccourcis vers les réglages Android, Wi-Fi et Bluetooth).
+OMNIAI réunit l’assistant vocal Android, les raccourcis système, l’analyse locale et les conversations Supabase. Le projet conserve le paquet `com.omniai.app`.
 
-## Compiler l'APK
-1. Ouvrir l'onglet **Actions** du dépôt.
-2. Lancer **Build OMNIAI APK** avec **Run workflow** (ou faire un push sur `main`).
-3. Télécharger `OMNIAI-debug-apk` dans les **Artifacts** de l'exécution.
+## IA locale
+
+Dans **Compte → IA locale**, télécharge **Qwen3.5-0.8B Q4_K_M**. Le fichier pèse 532 517 120 octets et reste séparé de l’APK. Cette version utilise une exécution CPU sur Android ARM64, à partir d’Android 9. Le téléchargement peut être interrompu puis repris. OMNIAI vérifie le SHA-256 avant d’installer le modèle et affiche un état pendant le chargement et la génération.
+
+Le modèle traite les questions et les derniers tours sur l’appareil, sans compte ni quota par message. Si la mémoire est activée, les souvenirs pertinents déjà synchronisés sont ajoutés au contexte. Le moteur s’arrête après chaque réponse pour libérer sa mémoire. Les commandes vocales explicites peuvent ouvrir une application ou régler le volume. Les demandes moins structurées sont interprétées par le modèle et validées par OMNIAI. Les messages WhatsApp et SMS restent des brouillons à vérifier dans l’application de destination.
+
+Les poids sont ouverts sous licence Apache 2.0. Cette variante GGUF textuelle d’Unsloth est épinglée par révision et empreinte. Le moteur ARM64 embarqué est issu de llama.cpp b13024, sous licence MIT. [Qwen](https://huggingface.co/Qwen/Qwen3.5-0.8B) · [GGUF](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) · [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13024)
+
+## Assistant Android
+
+Dans **Android**, appuie sur **Définir OMNIAI comme assistant par défaut** et valide dans Android. Sur les appareils compatibles, le geste Assistant ou l’appui long sur Accueil ouvre l’orbe. **Tester l’assistant vocal** ouvre la même interface depuis OMNIAI. Le système gère l’autorisation du micro et le moteur vocal français.
+
+- « Ouvre Chrome », « ouvre le Wi-Fi », « mets le volume à 40 % », « mets une alarme à 7 h 30 ».
+- « Rappelle-moi à 18 h de réviser ». Les notifications requièrent l’autorisation Android et l’heure de livraison dépend du système.
+- « Prépare un SMS à Alex disant J’arrive », « prépare un WhatsApp à Alex disant Bonjour » ou « appelle Alex ». Choisis le destinataire et valide l’envoi ou l’appel dans l’application ouverte.
+- Sépare les commandes ordinaires par « puis ». **Arrêter** coupe le micro et interrompt les commandes restantes. La saisie et le moteur de commandes fonctionnent hors ligne. La disponibilité de la dictée hors ligne dépend du moteur vocal installé.
+
+## Analyse d’écran
+
+Active **Autoriser le contexte d’écran dans l’assistant** dans l’onglet Android, puis lance OMNIAI avec le geste Assistant. Demande « résume l’écran », « explique l’écran », « où est le bouton Wi-Fi ? » ou « traduis l’écran en anglais ».
+
+À partir d’Android 8, OMNIAI lit les libellés transmis par Android avec `AssistStructure` et le contexte de `AssistContent`. Si l’IA locale est installée, elle peut expliquer ou résumer ce texte sur demande. Le mode **Analyse en direct** actualise les libellés tant que la session reste ouverte et affiche son état. Android peut refuser de fournir le contexte. Les champs de saisie sont ignorés et les écrans associés aux mots de passe ou aux données financières détectées sont écartés. Le mode direct utilise le texte Android, sans autorisation de projection vidéo.
+
+**Analyser une image · OCR local** ouvre le sélecteur Android. Le texte extrait, les résumés et les traductions restent sur l’appareil. La première traduction entre deux langues peut télécharger des modèles. Les outils d’écran ne transmettent aucune image ni donnée d’analyse à Supabase.
+
+## Comptes, mémoire et serveur
+
+Crée un compte dans **Compte**, confirme l’adresse avec le lien reçu, puis connecte-toi. Les jetons sont chiffrés avec Android Keystore. Les neuf tables et les politiques RLS du projet Supabase sont utilisées avec la clé publique et le jeton du compte.
+
+- La synchronisation des conversations est facultative. Les modifications locales en attente reprennent au retour du réseau.
+- Dans **Mémoire**, crée, recherche, modifie et efface les souvenirs. Une fois la mémoire activée, « Souviens-toi que… » enregistre un souvenir.
+- Les routines s’exécutent sur demande. La synchronisation conserve leurs définitions et l’historique, sans exécuter d’action à la réception.
+- `omniai-assistant` valide le jeton avec Supabase Auth et répond aux demandes. Le mode local ou le serveur sans modèle peuvent retrouver les souvenirs et guider dans les fonctionnalités d’OMNIAI.
+- Pour activer un moteur compatible Chat Completions, configure `OMNIAI_AI_BASE_URL`, `OMNIAI_AI_MODEL` et, si requis, `OMNIAI_AI_API_KEY` dans **Edge Function Secrets**. Le serveur transmet au modèle la demande et le contexte utile. L’APK ne contient aucun secret de fournisseur.
+- Apps Script reste une option par appareil sous **Compte → Google Apps Script**. Son diagnostic distingue les réponses GET et POST ainsi que les refus d’authentification.
+
+## Compilation
+
+Utilise Java 17 ou supérieur, Gradle 8.9, le SDK Android 35 et Node.js 24 pour les tests de la fonction Supabase. La version minimale est Android 6.0. À partir d’Android 10, OMNIAI demande le rôle à Android. Les versions précédentes utilisent les réglages d’assistance.
+
+```sh
+gradle -PomniaiArm64Only=true testDebugUnitTest lintDebug assembleDebug assembleRelease
+node --test supabase/functions/omniai-assistant/assistant.test.mjs
+```
+
+Dans **Actions → Build OMNIAI APK**, l’artefact **OMNIAI-test-arm64** contient l’APK de développement et son empreinte SHA-256. Il est conservé 14 jours. Pour mettre à jour une installation de production, utilise un APK signé avec sa clé de production. La clé de signature reste hors du dépôt et de GitHub Actions.

@@ -1,0 +1,460 @@
+package com.omniai.app
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.text.InputFilter
+import android.view.ContextThemeWrapper
+import android.view.Gravity
+import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+
+internal class VoicePanel(
+    source: Context,
+    launch: (Intent) -> Unit,
+    private val close: () -> Unit,
+    private val askForMic: () -> Unit,
+    private val screenQuestion: ((String, (String) -> Unit) -> Boolean)? = null,
+    private val directMode: (() -> Boolean)? = null
+) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val runner = VoiceActionRunner(context, launch)
+    private val app get() = context.applicationContext as OmniaiApplication
+    private var localGeneration: LocalGeneration? = null
+    private var proposedAction: VoiceCommand? = null
+    private var currentRecognizer: SpeechRecognizer? = null
+    private var speech: TextToSpeech? = null
+    private var speechReady = false
+    private var pendingSpeech: Pair<Int, String>? = null
+    private var active = false
+    private var generation = 0
+    private val orb = VoiceOrb(context)
+    private val title = display("Assistant vocal", 23f, Palette.text)
+    private val status = display("Dis une commande Android.", 15f, Palette.muted).apply { maxLines = 7 }
+    private val indicator = display("", 13f, Palette.cyan).apply { visibility = GONE }
+    private var liveButton: Button? = null
+    private val utterance = display("", 15f, Palette.text)
+    private val input = EditText(context).apply {
+        hint = "Écrire une commande"
+        textSize = 15f
+        setSingleLine(true)
+        filters = arrayOf(InputFilter.LengthFilter(2200))
+        setTextColor(Palette.text)
+        setHintTextColor(Palette.muted)
+        background = rounded(Palette.surface, 14, Palette.outline)
+        setPadding(dp(13), dp(8), dp(8), dp(8))
+        minHeight = dp(48)
+    }
+    private val listenButton = button("Micro", Palette.elevated, Palette.text) { listen() }
+    private val confirmAction = button("Confirmer l’action", Palette.cyan, Palette.onCyan) {
+        val command = proposedAction
+        clearProposal()
+        if (command != null && active && !isDeviceLocked(context)) runCommands(listOf(command), generation)
+    }.apply { visibility = GONE }
+
+    init {
+        setBackgroundColor(0x280B0618)
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(19), dp(12), dp(19), dp(16))
+            background = rounded(Palette.surface, 32, Palette.outline)
+            addView(orb, dp(118), dp(118))
+            addView(title, -1, -2)
+            addView(indicator, -1, -2)
+            addView(status, -1, -2)
+            addView(utterance, -1, -2)
+            addView(confirmAction, -1, dp(48))
+            if (screenQuestion != null && directMode != null) {
+                val options = LinearLayout(context).apply {
+                    addView(button("Analyser l’écran", Palette.elevated, Palette.text) {
+                        execute("analyse mon écran")
+                    }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
+                    val live = button("Analyse en direct", Palette.elevated, Palette.text) { directMode() }
+                    liveButton = live
+                    addView(live, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
+                }
+                addView(options, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+            val editor = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(button("Exécuter", Palette.elevated, Palette.text) {
+                    val command = input.text.toString().trim()
+                    if (command.isNotEmpty()) execute(command)
+                }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
+            }
+            addView(editor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            val controls = LinearLayout(context).apply {
+                addView(listenButton, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(4) })
+                addView(button("Arrêter", Palette.cyan, Palette.onCyan) { stopAndClose() },
+                    LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(4) })
+            }
+            addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+        addView(card, LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(12), dp(8), dp(12), dp(12))
+        })
+    }
+
+    fun activate() {
+        if (!isAttachedToWindow) return
+        active = true
+        listen()
+    }
+
+    fun screenStatus(message: String, live: Boolean) {
+        status.text = message
+        indicator.text = if (live) "●  DIRECT · TEXTE ANDROID" else ""
+        indicator.visibility = if (live) VISIBLE else GONE
+        liveButton?.text = if (live) "Arrêter le direct" else "Analyse en direct"
+    }
+
+    fun deactivate() {
+        active = false
+        clearProposal()
+        localGeneration?.cancel()
+        localGeneration = null
+        indicator.visibility = GONE
+        liveButton?.text = "Analyse en direct"
+        status.text = "Dis une commande Android."
+        utterance.text = ""
+        input.text?.clear()
+        pendingSpeech = null
+        generation++
+        handler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        speech?.stop()
+        speech?.shutdown()
+        speech = null
+        speechReady = false
+        orb.listening(false)
+    }
+
+    override fun onDetachedFromWindow() {
+        deactivate()
+        super.onDetachedFromWindow()
+    }
+
+    private fun stopAndClose() {
+        deactivate()
+        close()
+    }
+
+    private fun listen() {
+        if (!active) active = true
+        clearProposal()
+        localGeneration?.cancel()
+        localGeneration = null
+        if (isDeviceLocked(context)) {
+            status.text = "Déverrouille l’appareil pour continuer."
+            return
+        }
+        if (!hasMicrophone(context)) {
+            status.text = "Le micro requiert une autorisation Android."
+            listenButton.text = "Autoriser le micro"
+            listenButton.setOnClickListener { askForMic() }
+            return
+        }
+        listenButton.text = "Micro"
+        listenButton.setOnClickListener { listen() }
+        generation++
+        val id = generation
+        handler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        speech?.stop()
+        val recognizer = runCatching { deviceRecognizer(context) }.getOrNull()
+        if (recognizer == null) {
+            status.text = "La reconnaissance vocale Android est indisponible. Tu peux écrire la commande."
+            return
+        }
+        currentRecognizer = recognizer
+        status.text = "À l’écoute…"
+        utterance.text = ""
+        orb.listening(true)
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) {
+                if (id == generation) orb.level(rmsdB)
+            }
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() {
+                if (id == generation) status.text = "Reconnaissance en cours…"
+            }
+            override fun onError(error: Int) {
+                if (!active || id != generation) return
+                releaseRecognizer()
+                orb.listening(false)
+                status.text = when (error) {
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Le moteur vocal Android demande le réseau. Tu peux écrire la commande."
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH ->
+                        "Je n’ai pas compris. Touche Micro pour réessayer."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "Android a refusé l’accès au micro."
+                    else -> "Reconnaissance indisponible. Tu peux écrire la commande."
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                if (!active || id != generation) return
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                releaseRecognizer()
+                orb.listening(false)
+                if (heard.isNullOrBlank()) status.text = "Aucune commande reconnue."
+                else execute(heard)
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (active && id == generation) {
+                    utterance.text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty().take(180)
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        val started = runCatching { recognizer.startListening(recognitionIntent()) }.isSuccess
+        if (!started) {
+            releaseRecognizer()
+            orb.listening(false)
+            status.text = "Le micro est indisponible. Tu peux écrire la commande."
+        }
+    }
+
+    private fun execute(phrase: String) {
+        if (isDeviceLocked(context)) {
+            status.text = "Déverrouille l’appareil pour continuer."
+            return
+        }
+        active = true
+        clearProposal()
+        localGeneration?.cancel()
+        localGeneration = null
+        generation++
+        val id = generation
+        handler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        orb.listening(false)
+        speech?.stop()
+        utterance.text = phrase.take(160)
+        val screen = screenQuestion?.invoke(phrase) { reply ->
+            if (active && id == generation) {
+                status.text = reply
+                speak(reply)
+            }
+        }
+        if (screen == true) return
+        val commands = VoiceCommands.parse(phrase)
+        if (commands != null) runCommands(commands, id)
+        else if (app.localAi.ready) interpretNaturally(phrase, id)
+        else {
+            val simple = localAssistantReply(phrase, emptyList(), "fr")
+            status.text = simple ?: VoiceActionRunner.examples
+            speak(simple ?: "Pour les demandes générales, tu peux installer l’IA locale dans OMNIAI.")
+        }
+    }
+
+    private fun runCommands(commands: List<VoiceCommand>, id: Int) {
+        val outcome = mutableListOf<String>()
+        fun advance(index: Int) {
+            if (!active || generation != id || isDeviceLocked(context)) return
+            val command = commands[index]
+            if (command == VoiceCommand.Stop) {
+                stopAndClose()
+                return
+            }
+            val response = runner.perform(command)
+            outcome.add(response)
+            status.text = response
+            val next = index + 1
+            if (next == commands.size) speak(outcome.joinToString(" "))
+            else handler.postDelayed({ advance(next) }, 350)
+        }
+        advance(0)
+    }
+
+    private fun interpretNaturally(phrase: String, id: Int) {
+        status.text = "Chargement de l’IA locale…"
+        if (!looksLikeAndroidRequest(phrase)) {
+            answerNaturally(phrase, id)
+            return
+        }
+        localGeneration = app.localAi.generate(modelActionPrompt(phrase), 84) { generated ->
+            if (!active || generation != id || isDeviceLocked(context)) return@generate
+            localGeneration = null
+            val action = generated.getOrNull()?.let(::decodeModelAction)?.takeIf {
+                it !is VoiceCommand.Draft || matchesSpokenDraft(phrase, it)
+            }
+            if (action == null) answerNaturally(phrase, id)
+            else if (canRunModelActionDirectly(phrase, action)) runCommands(listOf(action), id)
+            else {
+                proposedAction = action
+                confirmAction.text = if (action is VoiceCommand.Draft) "Ouvrir le brouillon à vérifier" else "Confirmer l’action"
+                confirmAction.visibility = VISIBLE
+                status.text = describeProposal(action)
+                speak(status.text.toString())
+            }
+        }
+    }
+
+    private fun answerNaturally(phrase: String, id: Int) {
+        val cloud = app.cloud
+        val owner = cloud.owner
+        val memories = if (cloud.settings(owner).memory) {
+            MemoryRecall.relevant(phrase, cloud.data.list(owner, CloudTable.MEMORIES))
+                .map { it.data.optString("content") }
+        } else emptyList()
+        localGeneration = app.localAi.generate(localAiPrompt(phrase, emptyList(), memories, "fr"), 112) { result ->
+            if (!active || generation != id || isDeviceLocked(context)) return@generate
+            localGeneration = null
+            val reply = result.getOrElse { "Le modèle n’a pas pu répondre. Tu peux réessayer." }
+            status.text = reply
+            speak(reply)
+        }
+    }
+
+    private fun clearProposal() {
+        proposedAction = null
+        confirmAction.visibility = GONE
+    }
+
+    private fun describeProposal(action: VoiceCommand) = when (action) {
+        is VoiceCommand.Open -> "Ouvrir " + action.name + " ?"
+        is VoiceCommand.Settings -> "Ouvrir les réglages " + action.section + " ?"
+        is VoiceCommand.Volume -> "Appliquer le changement de volume ?"
+        is VoiceCommand.Draft -> when (action.channel) {
+            "call" -> "Préparer un appel à vérifier ?"
+            "whatsapp" -> "Préparer un brouillon WhatsApp à vérifier ?"
+            else -> "Préparer un brouillon SMS à vérifier ?"
+        }
+        else -> "Exécuter cette action Android ?"
+    }
+
+    private fun releaseRecognizer() {
+        val old = currentRecognizer ?: return
+        currentRecognizer = null
+        old.cancel()
+        old.destroy()
+    }
+
+    private fun speak(text: String) {
+        pendingSpeech = generation to text
+        if (speechReady) {
+            playPendingSpeech()
+        } else if (speech == null) {
+            speech = TextToSpeech(context) { result ->
+                handler.post {
+                    if (active && speech != null) {
+                        speechReady = result == TextToSpeech.SUCCESS
+                        if (speechReady) playPendingSpeech()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun playPendingSpeech() {
+        val (id, message) = pendingSpeech ?: return
+        pendingSpeech = null
+        if (!active || id != generation) return
+        val engine = speech ?: return
+        if (engine.setLanguage(Locale.FRANCE) >= TextToSpeech.LANG_AVAILABLE) {
+            engine.speak(message.take(TextToSpeech.getMaxSpeechInputLength()),
+                TextToSpeech.QUEUE_FLUSH, null, "omniai-" + id)
+        }
+    }
+
+    private fun display(value: String, size: Float, color: Int) = TextView(context).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        gravity = Gravity.CENTER
+        maxLines = 3
+        setPadding(0, dp(3), 0, dp(3))
+    }
+
+    private fun button(label: String, fill: Int, color: Int, action: () -> Unit) = Button(context).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(color)
+        backgroundTintList = null
+        background = pressedSurface(fill, 15)
+        setOnClickListener { action() }
+    }
+
+    private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()
+}
+
+private class VoiceOrb(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var animation: ValueAnimator? = null
+    private var pulse = 0f
+    private var rms = 0f
+
+    fun level(value: Float) {
+        rms = ((value + 2f) / 12f).coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    fun listening(enabled: Boolean) {
+        animation?.cancel()
+        animation = null
+        if (enabled) {
+            animation = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 900
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener {
+                    pulse = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            pulse = 0f
+            rms = 0f
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val x = width / 2f
+        val y = height / 2f
+        val radius = minOf(x, y) * (0.70f + pulse * 0.12f + rms * 0.09f)
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(x, y, radius * 1.25f,
+            intArrayOf(0xEA4D2DDD.toInt(), 0x994823D2.toInt(), 0x00101020), null, Shader.TileMode.CLAMP)
+        canvas.drawCircle(x, y, radius * 1.25f, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = resources.displayMetrics.density * 1.5f
+        paint.color = Palette.cyan
+        paint.alpha = (150 + pulse * 95).toInt()
+        canvas.drawCircle(x, y, radius * 0.72f, paint)
+        paint.color = Palette.accent
+        paint.alpha = (90 + pulse * 80).toInt()
+        canvas.drawCircle(x, y, radius * 0.97f, paint)
+        drawInfinity(canvas, x, y, radius * 0.45f, paint)
+    }
+
+    override fun onDetachedFromWindow() {
+        listening(false)
+        super.onDetachedFromWindow()
+    }
+}
