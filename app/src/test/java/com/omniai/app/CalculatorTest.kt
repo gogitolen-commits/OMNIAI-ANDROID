@@ -23,5 +23,6 @@ class CalculatorTest {
     @Test fun webSearchRequiresAnExplicitRequest() {
         assertEquals("la Seine", KnowledgeSearch.query("Recherche sur Internet : la Seine"))
         assertNull(KnowledgeSearch.query("Que sais-tu sur la Seine ?"))
+        assertNull(KnowledgeSearch.query("Recherche mon souvenir"))
     }
 }

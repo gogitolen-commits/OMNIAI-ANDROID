@@ -21,10 +21,11 @@ class PersonalAssistantTest {
     }
 
     @Test fun validatesRoutineStepsAndPreservesDictatedMessage() {
-        val plan = JSONObject().put("action", "routine")
+        val plan = JSONObject().put("action", "open_app")
             .put("parameters", JSONObject().put("steps", "Mets le volume à 30 % et ouvre Chrome"))
         assertEquals(listOf(VoiceCommand.Volume(30), VoiceCommand.Open("chrome")), routineSteps(plan))
-        val sensitive = JSONObject().put("action", "routine")
+        assertEquals("open_app", routineSteps(plan)?.last()?.let(::routineAction))
+        val sensitive = JSONObject().put("action", "open_app")
             .put("parameters", JSONObject().put("steps", "Envoie un SMS à Alex : bonjour"))
         assertNull(routineSteps(sensitive))
         assertEquals(

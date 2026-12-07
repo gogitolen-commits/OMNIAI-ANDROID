@@ -90,15 +90,25 @@ private fun MainActivity.editMemory(existing: LocalRow?) {
 }
 
 internal fun routineSteps(command: JSONObject): List<VoiceCommand>? {
-    if (command.optString("action") == "routine") {
-        return VoiceCommands.parse(command.optJSONObject("parameters")?.optString("steps").orEmpty())
-            ?.takeIf { steps ->
-                steps.all { it is VoiceCommand.Settings || it is VoiceCommand.Open || it is VoiceCommand.Volume } &&
-                    steps.dropLast(1).all { it is VoiceCommand.Volume }
-            }
-    }
+    val script = command.optJSONObject("parameters")?.optString("steps").orEmpty()
+    if (script.isNotBlank()) return parseRoutineSteps(script)
     val shortcut = routineShortcuts.firstOrNull { it.id == command.optString("action") } ?: return null
     return listOf(VoiceCommand.Settings(shortcut.id))
+}
+
+internal fun parseRoutineSteps(script: String): List<VoiceCommand>? =
+    VoiceCommands.parse(script)?.takeIf { steps ->
+        steps.all { it is VoiceCommand.Settings || it is VoiceCommand.Open || it is VoiceCommand.Volume } &&
+            steps.dropLast(1).all { it is VoiceCommand.Volume }
+    }
+
+internal fun routineAction(last: VoiceCommand): String? = when (last) {
+    is VoiceCommand.Settings -> last.section.takeIf { section ->
+        section == "calendar" || routineShortcuts.any { it.id == section }
+    } ?: "open_app"
+    is VoiceCommand.Open -> "open_app"
+    is VoiceCommand.Volume -> "volume"
+    else -> null
 }
 
 internal fun MainActivity.routinesScreen() {
@@ -169,12 +179,13 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
         if (account != owner) return@saveDialog true
         val script = steps.text.toString().trim()
         val shortcut = routineShortcuts[action.selectedItemPosition]
-        val commandData = rowData().put("parameters", JSONObject().put("steps", script))
-            .put("label", script.ifEmpty { shortcut.title }).put("action", if (script.isEmpty()) shortcut.id else "routine")
-        if (routineSteps(commandData) == null) {
+        val selectedAction = if (script.isEmpty()) shortcut.id else parseRoutineSteps(script)?.lastOrNull()?.let(::routineAction)
+        if (selectedAction == null) {
             steps.error = "Utilise le volume, puis une seule ouverture à la fin"
             return@saveDialog false
         }
+        val commandData = rowData().put("parameters", JSONObject().put("steps", script))
+            .put("label", script.ifEmpty { shortcut.title }.take(200)).put("action", selectedAction)
         val schedule = JSONObject()
         if (clock.isNotEmpty()) schedule.put("time", clock)
         val routineData = (existing?.let(LocalRow::copyData) ?: rowData()).put("name", title)

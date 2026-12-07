@@ -9,7 +9,7 @@ import java.net.URLEncoder
 
 internal object KnowledgeSearch {
     private val prefix = Regex(
-        "^(?:recherche(?: sur (?:internet|le web|wikip[ée]dia))?|cherche sur (?:internet|le web|wikip[ée]dia))\\s*:?\\s+(.+)$",
+        "^(?:recherche|cherche) sur (?:internet|le web|wikip[ée]dia)\\s*:?\\s+(.+)$",
         RegexOption.IGNORE_CASE
     )
 
