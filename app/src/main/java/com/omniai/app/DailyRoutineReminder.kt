@@ -57,7 +57,6 @@ class DailyRoutineReminder : BroadcastReceiver() {
                     ?.let { alarm.cancel(it); it.cancel() }
                 return true
             }
-            if (!ReminderNotificationJob.canNotify(context)) return false
             val (hour, minute) = time.split(':', limit = 2).map(String::toInt)
             val first = Calendar.getInstance().apply {
                 val now = timeInMillis

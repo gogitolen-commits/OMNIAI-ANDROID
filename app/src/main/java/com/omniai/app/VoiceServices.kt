@@ -256,8 +256,7 @@ class VoiceToolActivity : Activity() {
             val routine = intent.getStringExtra("routine_id")
             if (routine != null) {
                 if (savedInstanceState == null) panel.startSavedRoutine(routine)
-            } else if (hasMicrophone(this) || savedInstanceState != null) panel.activate()
-            else askForMicrophone()
+            } else panel.activate(listenNow = hasMicrophone(this) && savedInstanceState == null)
         }
     }
 
@@ -268,16 +267,12 @@ class VoiceToolActivity : Activity() {
 
     private fun askForMicrophone() {
         if (hasMicrophone(this)) panel.activate()
-        else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE_REQUEST)
+        else configureRuntimeAccess(AppAccess.MICROPHONE)
     }
 
     override fun onRequestPermissionsResult(request: Int, permission: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(request, permission, results)
-        if (request == MICROPHONE_REQUEST) panel.activate()
-    }
-
-    companion object {
-        private const val MICROPHONE_REQUEST = 41
+        if (request == AppAccess.MICROPHONE.request) panel.activate(listenNow = hasMicrophone(this))
     }
 }
 

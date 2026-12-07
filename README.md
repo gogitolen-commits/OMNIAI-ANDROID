@@ -29,6 +29,15 @@ Active **Autoriser le contexte d’écran dans l’assistant** dans l’onglet A
 
 **Analyser une image ou un document · OCR local** ouvre le sélecteur Android. Il accepte des images, des fichiers texte et les trois premières pages d’un PDF. Sur une image choisie, il peut lire le texte et proposer des catégories visuelles probables avec le modèle de classification intégré. Les documents analysés, le texte extrait, les résumés et les traductions restent sur l’appareil. La première traduction entre deux langues peut télécharger des modèles. Les outils d’écran ne transmettent aucune image ni donnée d’analyse à Supabase.
 
+## Autorisations
+
+Au premier démarrage, tu peux lire le guide ou commencer à écrire directement. Retrouve ensuite **Autorisations OMNIAI** dans **Compte** ou **Android**.
+
+- **Microphone** et **Rappels** ouvrent la demande Android après une action de ta part. Les paramètres de l’application servent à les retirer. La saisie et la liste des rappels restent accessibles.
+- **Assistant par défaut** ouvre le choix Android. **Analyse de l’écran** contrôle séparément l’accès au texte visible fourni par Android.
+- **Fichiers** et les brouillons utilisent les sélecteurs Android. **Synchronisation** permet de gérer ce que le compte envoie à Supabase.
+- Le résumé des notifications porte sur les rappels actifs d’OMNIAI. Il ne requiert aucun accès aux notifications des autres applications.
+
 Dans **Compte → Diagnostic de l’appareil**, vérifie le réseau, le modèle, le micro, l’accès au contexte et le mode économie d’énergie. Les défauts connus de DNS, de certificat et de serveur sont signalés dans le chat.
 
 ## Comptes, mémoire et serveur
@@ -36,7 +45,7 @@ Dans **Compte → Diagnostic de l’appareil**, vérifie le réseau, le modèle,
 Crée un compte dans **Compte**, confirme l’adresse avec le lien reçu, puis connecte-toi. Les jetons sont chiffrés avec Android Keystore. Les neuf tables et les politiques RLS du projet Supabase sont utilisées avec la clé publique et le jeton du compte.
 
 - Les conversations et les autres données ont chacun un interrupteur de synchronisation par compte et par appareil. Après une mise à jour, choisis les catégories à synchroniser. Les modifications en attente reprennent au retour du réseau.
-- Les réponses de secours via Supabase ont un réglage dédié. Dans l’onglet Android, le résumé des notifications nécessite une autorisation Android. Il compte à la demande certaines notifications publiques par application, sans enregistrer de contenu.
+- Les réponses de secours via Supabase ont un réglage dédié. Dans l’onglet Android, le résumé affiche le nombre de notifications OMNIAI actives.
 - Dans **Mémoire**, crée, recherche, modifie et efface les souvenirs. Une fois la mémoire activée, « Souviens-toi que… » enregistre un souvenir.
 - Les routines s’exécutent sur demande. La synchronisation conserve leurs définitions et l’historique, sans exécuter d’action à la réception.
 - `omniai-assistant` valide le jeton avec Supabase Auth et répond aux demandes. Lorsque le serveur est sélectionné dans les réglages et qu’aucun modèle distant n’est configuré, il peut retrouver des souvenirs et expliquer les fonctionnalités d’OMNIAI.
