@@ -35,6 +35,12 @@ internal class VoiceActionRunner(private val context: Context, private val launc
             is VoiceCommand.Alarm -> alarm(command.time)
             is VoiceCommand.Reminder -> reminder(command)
             is VoiceCommand.CalendarDraft -> calendar(command)
+            is VoiceCommand.Pause -> "Pause de ${command.seconds} secondes."
+            is VoiceCommand.MapSearch -> {
+                val query = android.net.Uri.encode(command.place)
+                launch(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=$query")))
+                "J’ouvre la recherche dans l’application cartographique."
+            }
             is VoiceCommand.Routine -> "Ouvre la routine dans la fenêtre de l’assistant."
             is VoiceCommand.Draft -> draft(command)
             VoiceCommand.Notifications -> NotificationOverview.read(context)

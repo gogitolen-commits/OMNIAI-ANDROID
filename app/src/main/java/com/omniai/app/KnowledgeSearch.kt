@@ -1,6 +1,8 @@
 package com.omniai.app
 
 import android.text.Html
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -15,6 +17,13 @@ internal object KnowledgeSearch {
 
     fun query(message: String): String? = prefix.matchEntire(message.trim())?.groupValues?.get(1)?.trim()?.take(240)
 
+    fun browserIntent(terms: String): Intent = Intent(Intent.ACTION_VIEW,
+        Uri.Builder().scheme("https").authority("duckduckgo.com")
+            .appendQueryParameter("q", terms.take(240)).appendQueryParameter("kp", "1").build())
+
+    fun generalRequest(message: String) = !message.startsWith("recherche sur wikip", ignoreCase = true) &&
+        !message.startsWith("cherche sur wikip", ignoreCase = true)
+
     fun search(terms: String, language: String, operation: AssistantOperation): String {
         val edition = language.takeIf { it in setOf("fr", "en", "es") } ?: "fr"
         val host = "https://$edition.wikipedia.org"
@@ -24,11 +33,13 @@ internal object KnowledgeSearch {
             instanceFollowRedirects = false
             connectTimeout = 8000
             readTimeout = 8000
-            setRequestProperty("User-Agent", "OMNIAI/1.5 (https://github.com/gogitolen-commits/OMNIAI-ANDROID)")
+            setRequestProperty("User-Agent", "OMNIAI/1.6 (https://github.com/gogitolen-commits/OMNIAI-ANDROID)")
         }
         operation.attachConnection(connection)
         try {
-            check(!operation.canceled && connection.responseCode == 200)
+            check(!operation.canceled)
+            val status = connection.responseCode
+            if (status != 200) throw HttpFailure(status)
             val data = connection.inputStream.bufferedReader(Charsets.UTF_8).use {
                 val output = StringBuilder()
                 val buffer = CharArray(2048)

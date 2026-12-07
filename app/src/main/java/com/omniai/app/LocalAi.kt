@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.StatFs
 import androidx.annotation.RequiresApi
 import java.io.File
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 internal class LocalAi(context: Context) {
+    private val power = context.getSystemService(PowerManager::class.java)
     private val directory = File(context.noBackupFilesDir, "local-ai")
     private val model = File(directory, "qwen3.5-0.8b-q4_k_m.gguf")
     private val partial = File(directory, "qwen3.5-0.8b-q4_k_m.part")
@@ -183,8 +185,8 @@ internal class LocalAi(context: Context) {
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
             promptFile.writeText(prompt, Charsets.UTF_8)
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 3)
-            val contextSize = if (prompt.length <= 1800) "1536" else "3072"
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, if (power.isPowerSaveMode) 2 else 3)
+            val contextSize = inferContextSize(prompt.length)
             check(!request.canceled)
             val process = ProcessBuilder(
                 runtime.absolutePath, "-m", model.absolutePath, "-f", promptFile.absolutePath,
@@ -273,4 +275,10 @@ internal class AssistantOperation {
     private fun stopProcess(running: Process?) {
         if (Build.VERSION.SDK_INT >= 26) running?.destroyForcibly() else running?.destroy()
     }
+}
+
+internal fun inferContextSize(promptCharacters: Int) = when {
+    promptCharacters <= 1000 -> "1024"
+    promptCharacters <= 1800 -> "1536"
+    else -> "3072"
 }

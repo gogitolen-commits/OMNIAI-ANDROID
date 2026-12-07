@@ -184,10 +184,17 @@ internal object MemoryRecall {
         val candidates = memories.distinctBy { fingerprint(it.data.optString("content")) }
             .map { it to words(it.data.optString("content")) }
         val frequency = candidates.flatMap { it.second }.groupingBy { it }.eachCount()
+        val queryPhrases = fingerprint(question).split(" ").zipWithNext()
+            .filter { (a, b) -> a.length >= 3 && b.length >= 3 && a !in commonWords && b !in commonWords }
+            .map { (a, b) -> " $a $b " }
         return candidates.mapNotNull { (row, terms) ->
             val matches = wanted.intersect(terms)
-            if (matches.isEmpty()) null else row to (matches.sumOf { 1.0 / (frequency[it] ?: 1) } *
-                (1.0 + matches.size.toDouble() / wanted.size))
+            if (matches.isEmpty()) null else {
+                val content = " " + fingerprint(row.data.optString("content")) + " "
+                val phraseBonus = queryPhrases.count(content::contains).coerceAtMost(3) * 0.5
+                row to (matches.sumOf { 1.0 / (frequency[it] ?: 1) } *
+                    (1.0 + matches.size.toDouble() / wanted.size) + phraseBonus)
+            }
         }.sortedWith(compareByDescending<Pair<LocalRow, Double>> { it.second }
             .thenByDescending { it.first.data.optString("created_at") }).take(4).map { it.first }
     }

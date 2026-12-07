@@ -430,7 +430,7 @@ class MainActivity : Activity() {
         if (messages.isEmpty()) {
             val location = if (cloud.syncAllowed(chat.owner, true)) "Synchronisation des conversations activée."
                 else "Cette conversation est conservée sur cet appareil."
-            emptyChat(panel, "De quoi parle-t-on ?", "$location\nEssaie « Calcule 12 × 8 » ou « Recherche sur Internet : la Seine ». La recherche envoie les mots-clés à Wikipédia.")
+            emptyChat(panel, "De quoi parle-t-on ?", "$location\nEssaie « Calcule 12 × 8 » ou « Recherche sur Internet : la Seine ». Le Web s’ouvre dans le navigateur. « Recherche sur Wikipédia » affiche les sources ici.")
             return
         }
         if (messages.size > chatCount) button("Afficher les messages précédents") {
@@ -624,7 +624,13 @@ class MainActivity : Activity() {
             return
         }
         KnowledgeSearch.query(message)?.let { query ->
-            searchWikipedia(chat, query, prefs.language)
+            if (KnowledgeSearch.generalRequest(message)) {
+                appendReply(chat, "Recherche Web prête. Ouvre les résultats et leurs sources dans ton navigateur.")
+                render(bottom = true)
+                runCatching { startActivity(KnowledgeSearch.browserIntent(query)) }.onFailure {
+                    searchWikipedia(chat, query, prefs.language)
+                }
+            } else searchWikipedia(chat, query, prefs.language)
             return
         }
         val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES))
@@ -672,7 +678,7 @@ class MainActivity : Activity() {
                     }.onFailure {
                         val reply = if (external) null else localReply()
                         if (reply != null) appendReply(chat, reply)
-                        val error = if (external) scriptError(it) else errorText(it)
+                        val error = AssistantDiagnostics.failure(it) ?: if (external) scriptError(it) else errorText(it)
                         if (reply == null) appendReply(chat, "La demande n’a pas abouti. $error Tu peux la relancer.")
                         chatFeedback = ChatFeedback(chat.id, if (reply == null) error else "$error · Réponse locale",
                             retryAfterNotice = reply == null)
@@ -713,7 +719,8 @@ class MainActivity : Activity() {
                     if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
                         appendReply(chat, result.getOrElse {
                             chatFeedback = ChatFeedback(chat.id, "Recherche en ligne indisponible", retryAfterNotice = true)
-                            "La recherche Wikipédia a échoué. Vérifie la connexion et réessaie."
+                            AssistantDiagnostics.failure(it) ?:
+                                "La recherche Wikipédia a échoué. Vérifie la connexion et réessaie."
                         })
                     }
                     render(bottom = tab == "assistant" && conversation == chat.id)
@@ -839,6 +846,9 @@ class MainActivity : Activity() {
         }
         observedStatus = cloud.status
         statusView = label(observedStatus)
+        button("Diagnostic de l’appareil") {
+            dialog("Diagnostic local", AssistantDiagnostics.snapshot(this, localAi))
+        }
         button("Diagnostic Supabase") {
             notice("Vérification de Supabase…")
             cloud.diagnose { result -> if (!isDestroyed) dialog("Diagnostic Supabase", result.getOrElse(::errorText)) }

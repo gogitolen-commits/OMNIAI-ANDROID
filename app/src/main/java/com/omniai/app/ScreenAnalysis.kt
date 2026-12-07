@@ -22,7 +22,9 @@ internal fun setScreenContextEnabled(context: Context, enabled: Boolean) {
 
 internal data class VisibleItem(val text: String, val area: String = "", val clickable: Boolean = false)
 internal data class ScreenReport(val source: String, val items: List<VisibleItem>) {
-    fun excerpt() = items.take(16).joinToString("\n") { it.text }.take(1_800)
+    fun excerpt() = items.take(16).joinToString("\n") {
+        it.text + if (it.area.isNotBlank()) " [${it.area}${if (it.clickable) ", sélectionnable" else ""}]" else ""
+    }.take(1_800)
 
     fun statedSetting(question: String): String? {
         val inquiry = VoiceCommands.normalize(question)
@@ -46,7 +48,9 @@ internal data class ScreenReport(val source: String, val items: List<VisibleItem
             val ignored = setOf("est", "trouve", "trouver", "bouton", "comment", "ouvre", "ecran", "aller", "dans", "avec")
             val requested = input.split(" ").filter { it.length > 2 && it !in ignored }
             val match = items.map { item ->
-                item to requested.count { VoiceCommands.normalize(item.text).contains(it) }
+                val text = VoiceCommands.normalize(item.text)
+                val matched = requested.count { " $text ".contains(" $it ") }
+                item to if (matched == 0) 0 else matched * 2 + if (item.clickable) 1 else 0
             }.filter { it.second > 0 }.maxByOrNull { it.second }
             if (match != null) {
                 val item = match.first
@@ -54,7 +58,9 @@ internal data class ScreenReport(val source: String, val items: List<VisibleItem
                 return "Dans $source, cherche « ${item.text} »$position." +
                     if (item.clickable) " Android indique que cet élément est sélectionnable." else ""
             }
-            return "Je ne vois pas cet élément parmi les libellés que $source partage avec Android."
+            val visible = items.filter { it.clickable }.take(3).joinToString(", ") { "« ${it.text} »" }
+            return "Je ne trouve pas cet élément dans $source." +
+                if (visible.isEmpty()) "" else " Boutons visibles : $visible."
         }
         val labels = items.take(if (input.startsWith("resume")) 4 else 6).joinToString("\n") {
             "• " + it.text + if (it.clickable && input.startsWith("explique")) " · élément sélectionnable" else ""

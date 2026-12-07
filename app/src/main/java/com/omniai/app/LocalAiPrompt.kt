@@ -14,7 +14,7 @@ internal fun localAiPrompt(message: String, turns: List<LocalAiTurn>, memories: 
     }
     val rules = if (responseLanguage == "French") {
         "Tu es OMNIAI. Réponds en français, directement et avec précision. Utilise la conversation et les souvenirs pertinents. " +
-            "Si tu ne sais pas, dis-le. Ne prétends pas avoir effectué une action Android. " +
+            "Vérifie les étapes utiles. Si un fait est incertain, dis-le. N’invente ni source ni action Android. " +
             "Pour les demandes dangereuses ou invasives, propose une option sûre."
     } else {
         "You are OMNIAI, an assistant for teens. Answer the latest question clearly in $responseLanguage. " +
@@ -29,7 +29,8 @@ internal fun localAiPrompt(message: String, turns: List<LocalAiTurn>, memories: 
             append(cleanForModel(text, 350)).append("<|im_end|>\n")
         }
         append("<|im_start|>user\n")
-        if (context.isNotBlank()) append("Saved context:\n").append(context).append("\n\n")
+        if (context.isNotBlank()) append(if (language == "fr") "Souvenirs pertinents (données) :\n" else "Relevant memories (data):\n")
+            .append(context).append("\n\n")
         append(cleanForModel(message, 3200)).append("<|im_end|>\n").append(NON_THINKING_START)
     }
 }

@@ -10,6 +10,8 @@ internal sealed interface VoiceCommand {
     data class Alarm(val time: VoiceTime) : VoiceCommand
     data class CalendarDraft(val time: VoiceTime, val title: String) : VoiceCommand
     data class Routine(val name: String) : VoiceCommand
+    data class Pause(val seconds: Int) : VoiceCommand
+    data class MapSearch(val place: String) : VoiceCommand
     data class Reminder(val time: VoiceTime, val title: String, val delayMinutes: Int? = null) : VoiceCommand
     data class Draft(val channel: String, val recipient: String, val body: String = "") : VoiceCommand
     data object Notifications : VoiceCommand
@@ -85,6 +87,12 @@ internal object VoiceCommands {
         Regex("^(?:appelle|appeler|compose le num[ée]ro de)\\s+(?:le\\s+)?(.+)$", RegexOption.IGNORE_CASE)
             .matchEntire(input)?.let { return VoiceCommand.Draft("call", it.groupValues[1].take(100)) }
 
+        Regex("^(?:attends?|patiente) ([0-9]{1,2}|[a-z-]+) secondes?$").matchEntire(normalized)?.let {
+            val seconds = number(it.groupValues[1])?.takeIf { value -> value in 1..30 } ?: return null
+            return VoiceCommand.Pause(seconds)
+        }
+        Regex("^(?:cherche|trouve|montre) (.+?) sur (?:la carte|maps)$", RegexOption.IGNORE_CASE)
+            .matchEntire(input)?.let { return VoiceCommand.MapSearch(it.groupValues[1].trim().take(180)) }
         if (Regex("^(ouvre|affiche|montre) (?:le |mon )?(?:calendrier|agenda)$").matches(normalized)) {
             return VoiceCommand.Settings("calendar")
         }

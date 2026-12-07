@@ -19,6 +19,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -54,6 +56,7 @@ class ScreenImageActivity : Activity() {
         panel.addView(label("Analyse d’image et de document", 28f, Palette.text))
         panel.addView(label("Lis une image, un fichier texte ou les trois premières pages d’un PDF sur cet appareil.", 15f, Palette.muted))
         addButton(panel, "Choisir un fichier", true) { selectImage() }
+        addButton(panel, "Décrire les éléments visuels") { explain("Décris ce qui est visible. Sépare le texte lu des catégories d’image probables.") }
         addButton(panel, "Résumé") { explain("Résume ce document.") }
         addButton(panel, "Explication") { explain("Explique ce document, notamment les erreurs visibles.") }
         addButton(panel, "Traduire") { chooseLanguage() }
@@ -123,7 +126,19 @@ class ScreenImageActivity : Activity() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 12_000_000)
-        return reader().use { recognize(it, InputImage.fromFilePath(this, uri)) }
+        val image = InputImage.fromFilePath(this, uri)
+        val text = reader().use { recognize(it, image) }
+        if (ScreenPrivacy.blocksText(text) || Thread.currentThread().isInterrupted) return ""
+        val categories = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.72f).build()).use {
+            runCatching {
+                Tasks.await(it.process(image), 12, TimeUnit.SECONDS)
+                    .sortedByDescending { label -> label.confidence }.take(4).map { label -> label.text }
+            }.getOrDefault(emptyList())
+        }
+        return buildList {
+            if (categories.isNotEmpty()) add("Catégories visuelles probables : " + categories.joinToString(", "))
+            if (text.isNotBlank()) add(text)
+        }.joinToString("\n")
     }
 
     private fun scanText(uri: Uri): String =
