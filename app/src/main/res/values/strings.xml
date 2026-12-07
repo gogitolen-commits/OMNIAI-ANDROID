@@ -1,0 +1,4 @@
+<resources>
+    <string name="manual_routine">Disponible en accès manuel</string>
+    <string name="voice_recipient_heard">Destinataire entendu · %1$s</string>
+</resources>

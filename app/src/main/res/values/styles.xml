@@ -1,9 +1,22 @@
 <resources>
-    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style name="AppTheme" parent="Theme.MaterialComponents.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#8B5CF6</item>
-        <item name="android:navigationBarColor">#17112B</item>
-        <item name="android:statusBarColor">#17112B</item>
+        <item name="android:windowBackground">#0D081F</item>
+        <item name="android:colorAccent">#4AEEFF</item>
+        <item name="colorPrimary">#4AEEFF</item>
+        <item name="colorOnPrimary">#24163F</item>
+        <item name="colorSecondary">#4AEEFF</item>
+        <item name="colorSurface">#241644</item>
+        <item name="colorOnSurface">#F6F3FF</item>
+        <item name="colorControlActivated">#4AEEFF</item>
+        <item name="android:navigationBarColor">#0D081F</item>
+        <item name="android:statusBarColor">#0D081F</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="VoiceToolTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
     </style>
 </resources>
