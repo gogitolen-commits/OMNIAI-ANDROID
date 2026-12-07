@@ -98,22 +98,24 @@ internal fun routineSteps(command: JSONObject): List<VoiceCommand>? {
 
 internal fun parseRoutineSteps(script: String): List<VoiceCommand>? =
     VoiceCommands.parse(script)?.takeIf { steps ->
-        steps.all { it is VoiceCommand.Settings || it is VoiceCommand.Open || it is VoiceCommand.Volume } &&
-            steps.dropLast(1).all { it is VoiceCommand.Volume }
+        steps.all { it is VoiceCommand.Settings || it is VoiceCommand.Open || it is VoiceCommand.Volume ||
+            it is VoiceCommand.Pause || it is VoiceCommand.MapSearch } &&
+            steps.dropLast(1).all { it is VoiceCommand.Volume || it is VoiceCommand.Pause } &&
+            steps.any { it !is VoiceCommand.Pause } && steps.filterIsInstance<VoiceCommand.Pause>().sumOf { it.seconds } <= 30
     }
 
 internal fun routineAction(last: VoiceCommand): String? = when (last) {
     is VoiceCommand.Settings -> last.section.takeIf { section ->
         section == "calendar" || routineShortcuts.any { it.id == section }
     } ?: "open_app"
-    is VoiceCommand.Open -> "open_app"
+    is VoiceCommand.Open, is VoiceCommand.MapSearch, is VoiceCommand.Pause -> "open_app"
     is VoiceCommand.Volume -> "volume"
     else -> null
 }
 
 internal fun MainActivity.routinesScreen() {
     label("Routines", large = true)
-    label("Enchaîne des réglages de volume et termine par l’ouverture d’une application ou d’un réglage. Exécute la routine ici ou demande-la par son nom.")
+    label("Enchaîne des réglages de volume et des pauses, puis ouvre une application, un réglage ou la carte. Exécute la routine ici ou demande-la par son nom.")
     button("Ajouter une routine", primary = true) { editRoutine(null, null) }
     val commands = db.list(owner, CloudTable.COMMANDS).associateBy { it.id }
     val routines = db.list(owner, CloudTable.AUTOMATIONS)
@@ -142,7 +144,7 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
     val name = textField("Nom de la routine", maxLength = 200)
     name.setText(existing?.data?.optString("name").orEmpty())
     fields.addView(name, -1, -2)
-    val steps = textField("Ex. Mets le volume à 30 % puis ouvre Chrome", maxLength = 600, multiline = true)
+    val steps = textField("Ex. Mets le volume à 30 % puis attends 5 secondes puis ouvre Chrome", maxLength = 600, multiline = true)
     steps.setText(command?.data?.optJSONObject("parameters")?.optString("steps").orEmpty())
     fields.addView(steps, -1, -2)
     val action = choice(routineShortcuts.map { it.title })
@@ -181,7 +183,7 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
         val shortcut = routineShortcuts[action.selectedItemPosition]
         val selectedAction = if (script.isEmpty()) shortcut.id else parseRoutineSteps(script)?.lastOrNull()?.let(::routineAction)
         if (selectedAction == null) {
-            steps.error = "Utilise le volume, puis une seule ouverture à la fin"
+            steps.error = "Utilise le volume, des pauses de 30 s au total et une seule ouverture à la fin"
             return@saveDialog false
         }
         val commandData = rowData().put("parameters", JSONObject().put("steps", script))
