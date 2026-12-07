@@ -17,6 +17,7 @@ import android.speech.tts.TextToSpeech
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
+import android.text.util.Linkify
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -57,6 +58,7 @@ class MainActivity : Activity() {
         var activity: MainActivity? = null
         var sending = false
         var generatingLocally = false
+        var task: AssistantOperation? = null
     }
 
     private lateinit var assistantState: AssistantState
@@ -107,6 +109,10 @@ class MainActivity : Activity() {
         page = savedInstanceState?.getString("page").orEmpty()
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
         if (savedInstanceState == null && intent.getBooleanExtra("voice_settings", false)) tab = "android"
+        if (savedInstanceState == null && intent.getBooleanExtra("open_routines", false)) {
+            tab = "account"
+            page = "routines"
+        }
         conversation = savedInstanceState?.getString("conversation")
         draft = savedInstanceState?.getString("draft").orEmpty()
         pickerOwner = savedInstanceState?.getString("pickerOwner")
@@ -198,7 +204,8 @@ class MainActivity : Activity() {
         }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(if (chat == null) 17 else 10), dp(16), dp(18))
+            val sides = contentSidePadding()
+            setPadding(sides, dp(if (chat == null) 17 else 10), sides, dp(18))
         }
         scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -421,9 +428,9 @@ class MainActivity : Activity() {
     private fun chatScreen(chat: LocalRow) {
         val messages = messages(owner, chat.id)
         if (messages.isEmpty()) {
-            val location = if (cloud.settings(chat.owner).chat) "Synchronisation des conversations activée."
+            val location = if (cloud.syncAllowed(chat.owner, true)) "Synchronisation des conversations activée."
                 else "Cette conversation est conservée sur cet appareil."
-            emptyChat(panel, "De quoi parle-t-on ?", location)
+            emptyChat(panel, "De quoi parle-t-on ?", "$location\nEssaie « Calcule 12 × 8 » ou « Recherche sur Internet : la Seine ». La recherche envoie les mots-clés à Wikipédia.")
             return
         }
         if (messages.size > chatCount) button("Afficher les messages précédents") {
@@ -436,7 +443,8 @@ class MainActivity : Activity() {
         val retryAt = if (lastIsUser || feedback?.retryAfterNotice == true) {
             messages.indexOfLast { it.data.optString("role") == "user" }
         } else -1
-        if (!sending && retryAt >= 0 && (localAi.ready || chat.owner != GUEST || useAppsScript())) {
+        if (!sending && retryAt >= 0 && (localAi.ready || allowCloudReplies() || useAppsScript() ||
+                KnowledgeSearch.query(messages[retryAt].data.optString("content")) != null)) {
             button("Demander une réponse au dernier message") {
                 sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt))
             }
@@ -471,6 +479,7 @@ class MainActivity : Activity() {
             setLineSpacing(dp(4).toFloat(), 1f)
             maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
             setTextIsSelectable(true)
+            if (!fromUser) Linkify.addLinks(this, Linkify.WEB_URLS)
         }
         panel.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
             gravity = if (fromUser) Gravity.END else Gravity.START
@@ -479,10 +488,12 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun contentSidePadding() = dp(maxOf(16, (resources.configuration.screenWidthDp - 760) / 2))
+
     private fun addComposer(chat: LocalRow) {
         root.addView(composerCard(chat), LinearLayout.LayoutParams(-1, -2).apply {
-            marginStart = dp(13)
-            marginEnd = dp(13)
+            marginStart = contentSidePadding()
+            marginEnd = contentSidePadding()
             bottomMargin = dp(9)
         })
     }
@@ -511,12 +522,21 @@ class MainActivity : Activity() {
             draft = input.text.toString()
             if (chat == null) openConversation(dictation = true) else dictate()
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
-        controls.addView(iconButton(Icon.SEND, if (sending) "Réponse en cours…" else "Envoyer", primary = true) {
+        val wasSending = sending
+        controls.addView(iconButton(Icon.SEND, if (wasSending) "Arrêter la réponse" else "Envoyer", primary = true) {
+            if (wasSending) {
+                assistantState.task?.cancel()
+                assistantState.task = null
+                assistantState.sending = false
+                assistantState.generatingLocally = false
+                render(bottom = true)
+                return@iconButton
+            }
             val message = input.text.toString().trim()
             if (message.isNotEmpty()) {
                 if (chat == null) openConversation(message) else submit(chat, message)
             }
-        }.apply { isEnabled = !sending }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
         footer.addView(controls, -1, -2)
         val mode = when {
             generatingLocally -> "Chargement du modèle et génération sur l’appareil…"
@@ -526,7 +546,8 @@ class MainActivity : Activity() {
             localAi.ready -> "IA sur l’appareil"
             owner == GUEST && localAi.supported -> "Installer le modèle IA local"
             owner == GUEST -> "Mode local · Ouvrir le compte"
-            else -> "Réponses via Supabase"
+            allowCloudReplies() -> "Réponses via Supabase"
+            else -> "Mode local · Calcul et recherche Wikipédia"
         }
         footer.addView(displayText(mode, 12f).apply {
             setPadding(dp(7), dp(7), 0, 0)
@@ -572,13 +593,15 @@ class MainActivity : Activity() {
                 notice("Le souvenir doit tenir en 4 000 caractères.")
                 return
             }
-            if (db.list(chat.owner, CloudTable.MEMORIES).none { it.data.optString("content") == memory }) {
+            val duplicate = MemoryRecall.duplicate(memory, db.list(chat.owner, CloudTable.MEMORIES))
+            if (!duplicate) {
                 edits.add(localRow(chat.owner, CloudTable.MEMORIES, rowData().put("content", memory)
                     .put("category", MemoryRecall.category(memory))))
             }
             edits.add(localRow(chat.owner, CloudTable.MESSAGES, rowData().put("created_at",
                 timestamp(java.util.Date(System.currentTimeMillis() + 1))).put("conversation_id", chat.id)
-                .put("role", "assistant").put("content", "Souvenir enregistré. Tu peux le modifier ou l’effacer dans Mémoire.")))
+                .put("role", "assistant").put("content", if (duplicate) "Ce souvenir est déjà enregistré."
+                    else "Souvenir enregistré. Tu peux le modifier ou l’effacer dans Mémoire.")))
             db.putAll(edits)
             cloud.changed(chat.owner)
             draft = ""
@@ -595,6 +618,15 @@ class MainActivity : Activity() {
         if (sending) return
         chatFeedback = null
         val prefs = cloud.settings(chat.owner)
+        Calculator.answer(message)?.let {
+            appendReply(chat, it)
+            render(bottom = true)
+            return
+        }
+        KnowledgeSearch.query(message)?.let { query ->
+            searchWikipedia(chat, query, prefs.language)
+            return
+        }
         val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES))
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
@@ -604,7 +636,7 @@ class MainActivity : Activity() {
             generateLocalReply(chat, message, prior, recalled, prefs.language)
             return
         }
-        if (!external && chat.owner == GUEST) {
+        if (!external && (chat.owner == GUEST || !allowCloudReplies())) {
             val reply = localReply()
             if (reply == null) {
                 explainMissingModel(chat)
@@ -613,9 +645,13 @@ class MainActivity : Activity() {
             return
         }
 
+        val task = AssistantOperation()
+        assistantState.task = task
         assistantState.sending = true
         render(bottom = true)
-        val finishReply: (Result<AssistantAnswer>) -> Unit = { result ->
+        val finishReply: (Result<AssistantAnswer>) -> Unit = finish@{ result ->
+            if (assistantState.task !== task || task.canceled) return@finish
+            assistantState.task = null
             assistantState.sending = false
             (assistantState.activity ?: this).run {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
@@ -662,6 +698,30 @@ class MainActivity : Activity() {
 
     private data class ChatFeedback(val conversation: String, val message: String, val retryAfterNotice: Boolean = false)
 
+    private fun searchWikipedia(chat: LocalRow, query: String, language: String) {
+        val task = AssistantOperation()
+        assistantState.task = task
+        assistantState.sending = true
+        render(bottom = true)
+        assistantWorker.execute {
+            val result = runCatching { KnowledgeSearch.search(query, language, task) }
+            main.post {
+                if (assistantState.task !== task || task.canceled) return@post
+                assistantState.task = null
+                assistantState.sending = false
+                (assistantState.activity ?: this).run {
+                    if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
+                        appendReply(chat, result.getOrElse {
+                            chatFeedback = ChatFeedback(chat.id, "Recherche en ligne indisponible", retryAfterNotice = true)
+                            "La recherche Wikipédia a échoué. Vérifie la connexion et réessaie."
+                        })
+                    }
+                    render(bottom = tab == "assistant" && conversation == chat.id)
+                }
+            }
+        }
+    }
+
     private fun explainMissingModel(chat: LocalRow) {
         val message = if (localAi.supported) {
             "Je t’ai lu. Pour les questions générales, installe le modèle depuis IA locale."
@@ -678,7 +738,8 @@ class MainActivity : Activity() {
         assistantState.sending = true
         assistantState.generatingLocally = true
         render(bottom = true)
-        localAi.generate(localAiPrompt(message, turns, memories, language), 192) { result ->
+        assistantState.task = localAi.generate(localAiPrompt(message, turns, memories, language), 192) { result ->
+            assistantState.task = null
             assistantState.generatingLocally = false
             assistantState.sending = false
             (assistantState.activity ?: this).run {
@@ -795,10 +856,23 @@ class MainActivity : Activity() {
         observedSettings = prefs
         val account = owner
         label("Préférences", strong = true)
-        if (account != GUEST) toggle("Synchroniser les conversations", prefs.chat) { enabled ->
-            if (enabled) confirm("Envoyer les conversations de ce compte vers Supabase ?",
-                onCancel = { render() }) { cloud.saveSettings(account, cloud.settings(account).copy(chat = true)) }
-            else cloud.saveSettings(account, cloud.settings(account).copy(chat = false))
+        if (account != GUEST) {
+            toggle("Synchroniser les conversations", cloud.syncAllowed(account, true)) { enabled ->
+                if (enabled) confirm("Synchroniser les conversations de ce compte avec Supabase ?",
+                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = true, allowed = true) }
+                else cloud.setSyncAllowed(account, chat = true, allowed = false)
+            }
+            toggle("Synchroniser les autres données", cloud.syncAllowed(account, false)) { enabled ->
+                if (enabled) confirm("Synchroniser souvenirs, préférences, routines, rappels, fiches de documents et historique des actions avec Supabase ?",
+                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = false, allowed = true) }
+                else cloud.setSyncAllowed(account, chat = false, allowed = false)
+            }
+        }
+        if (account != GUEST) toggle("Réponses via Supabase si le modèle local est absent", allowCloudReplies()) { enabled ->
+            val apply = { localConfig.edit().putBoolean("cloud_reply_$account", enabled).apply() }
+            if (enabled) confirm("Autoriser l’envoi des demandes et des extraits de contexte nécessaires au serveur de l’assistant ?",
+                onCancel = { render() }, action = apply)
+            else apply()
         }
         toggle("Utiliser la mémoire de l’assistant", prefs.memory) {
             cloud.saveSettings(account, cloud.settings(account).copy(memory = it))
@@ -858,6 +932,8 @@ class MainActivity : Activity() {
             cloud.resend(address) { if (!isDestroyed) dialog("Confirmation", it.getOrElse(::errorText)) }
         }
     }
+
+    private fun allowCloudReplies() = owner != GUEST && localConfig.getBoolean("cloud_reply_$owner", false)
 
     private fun useAppsScript() = localConfig.getBoolean("prefer_apps_script", false) && scriptAddress().isNotBlank()
 
@@ -926,7 +1002,16 @@ class MainActivity : Activity() {
         toggle("Autoriser le contexte d’écran dans l’assistant", isScreenContextEnabled(this)) { enabled ->
             setScreenContextEnabled(this, enabled)
         }
-        button("Analyser une image · OCR local") { startActivity(Intent(this, ScreenImageActivity::class.java)) }
+        button("Analyser une image ou un document · OCR local") { startActivity(Intent(this, ScreenImageActivity::class.java)) }
+        button("Résumé des notifications publiques") {
+            dialog("Notifications publiques", NotificationOverview.read(this))
+        }
+        button("Gérer l’accès au résumé des notifications") {
+            confirm("Android autorise ce service à voir les notifications. OMNIAI compte seulement les notifications publiques quand tu demandes le résumé. Le contenu et les comptes ne sont pas enregistrés.") {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    .onFailure { notice("Ce réglage est indisponible.") }
+            }
+        }
         gap()
         label("Réglages rapides", strong = true)
         rowButton("Ouvrir les paramètres Android", Icon.SETTINGS) { launchAction("settings", Settings.ACTION_SETTINGS) }

@@ -8,11 +8,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.Spinner
 import androidx.appcompat.widget.SwitchCompat
+import org.json.JSONObject
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -23,15 +23,15 @@ private val categories = linkedMapOf(
     "general" to "Général", "preference" to "Préférence", "project" to "Projet", "fact" to "Fait"
 )
 
-private data class AndroidShortcut(val id: String, val title: String, val intentAction: String)
+private data class AndroidShortcut(val id: String, val title: String)
 
 private val routineShortcuts = listOf(
-    AndroidShortcut("wifi", "Paramètres Wi-Fi", Settings.ACTION_WIFI_SETTINGS),
-    AndroidShortcut("bluetooth", "Paramètres Bluetooth", Settings.ACTION_BLUETOOTH_SETTINGS),
-    AndroidShortcut("display", "Paramètres d’affichage", Settings.ACTION_DISPLAY_SETTINGS),
-    AndroidShortcut("volume", "Paramètres du son", Settings.ACTION_SOUND_SETTINGS),
-    AndroidShortcut("battery", "Économie de batterie", Settings.ACTION_BATTERY_SAVER_SETTINGS),
-    AndroidShortcut("storage", "Paramètres de stockage", Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+    AndroidShortcut("wifi", "Paramètres Wi-Fi"),
+    AndroidShortcut("bluetooth", "Paramètres Bluetooth"),
+    AndroidShortcut("display", "Paramètres d’affichage"),
+    AndroidShortcut("volume", "Paramètres du son"),
+    AndroidShortcut("battery", "Économie de batterie"),
+    AndroidShortcut("storage", "Paramètres de stockage")
 )
 
 internal fun MainActivity.memoryScreen() {
@@ -76,6 +76,10 @@ private fun MainActivity.editMemory(existing: LocalRow?) {
             return@saveDialog false
         }
         if (account != owner) return@saveDialog true
+        if (MemoryRecall.duplicate(content, db.list(account, CloudTable.MEMORIES), existing?.id)) {
+            input.error = "Ce souvenir est déjà enregistré"
+            return@saveDialog false
+        }
         val data = existing?.let(LocalRow::copyData) ?: rowData()
         data.put("content", content).put("category", categoryKeys[spinner.selectedItemPosition])
         db.change(account, CloudTable.MEMORIES, data.getString("id"), data)
@@ -85,28 +89,35 @@ private fun MainActivity.editMemory(existing: LocalRow?) {
     }
 }
 
+internal fun routineSteps(command: JSONObject): List<VoiceCommand>? {
+    if (command.optString("action") == "routine") {
+        return VoiceCommands.parse(command.optJSONObject("parameters")?.optString("steps").orEmpty())
+            ?.takeIf { steps ->
+                steps.all { it is VoiceCommand.Settings || it is VoiceCommand.Open || it is VoiceCommand.Volume } &&
+                    steps.dropLast(1).all { it is VoiceCommand.Volume }
+            }
+    }
+    val shortcut = routineShortcuts.firstOrNull { it.id == command.optString("action") } ?: return null
+    return listOf(VoiceCommand.Settings(shortcut.id))
+}
+
 internal fun MainActivity.routinesScreen() {
     label("Routines", large = true)
-    label("Une routine ouvre un réglage Android quand tu appuies sur « Exécuter ». Les horaires sont des repères.")
+    label("Enchaîne des réglages de volume et termine par l’ouverture d’une application ou d’un réglage. Exécute la routine ici ou demande-la par son nom.")
     button("Ajouter une routine", primary = true) { editRoutine(null, null) }
     val commands = db.list(owner, CloudTable.COMMANDS).associateBy { it.id }
     val routines = db.list(owner, CloudTable.AUTOMATIONS)
     if (routines.isEmpty()) label("Aucune routine.")
     routines.forEach { row ->
         val command = commands[row.data.optString("command_id")]
-        val shortcut = routineShortcuts.firstOrNull { it.id == command?.data?.optString("action") }
         label(row.data.getString("name"), strong = true)
-        label((shortcut?.title ?: command?.data?.optString("label") ?: "Action indisponible") +
+        label((command?.data?.optString("label") ?: "Action indisponible") +
             if (row.data.optBoolean("enabled")) "" else " · Désactivée")
-        row.data.optJSONObject("schedule")?.optString("time")?.takeIf { it.isNotEmpty() }?.let { label(it) }
-        if (command != null && shortcut != null && row.data.optBoolean("enabled")) {
+        row.data.optJSONObject("schedule")?.optString("time")?.takeIf { it.isNotEmpty() }?.let { label("Repère quotidien · $it") }
+        if (command != null && routineSteps(command.data) != null && row.data.optBoolean("enabled")) {
             button("Exécuter la routine") {
-                val current = db.get(owner, CloudTable.AUTOMATIONS, row.id)
-                if (owner == row.owner && current?.data?.optBoolean("enabled") == true &&
-                    current.data.optString("command_id") == command.id &&
-                    db.get(owner, CloudTable.COMMANDS, command.id)?.data?.optString("action") == shortcut.id) {
-                    launchAction(shortcut.id, shortcut.intentAction)
-                } else notice("La routine a changé. Ouvre à nouveau la liste.")
+                if (owner == row.owner) startActivity(Intent(this, VoiceToolActivity::class.java)
+                    .putExtra("routine_id", row.id))
             }
         }
         if (command != null) button("Modifier la routine") { editRoutine(row, command) }
@@ -121,13 +132,20 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
     val name = textField("Nom de la routine", maxLength = 200)
     name.setText(existing?.data?.optString("name").orEmpty())
     fields.addView(name, -1, -2)
+    val steps = textField("Ex. Mets le volume à 30 % puis ouvre Chrome", maxLength = 600, multiline = true)
+    steps.setText(command?.data?.optJSONObject("parameters")?.optString("steps").orEmpty())
+    fields.addView(steps, -1, -2)
     val action = choice(routineShortcuts.map { it.title })
-    val previous = routineShortcuts.indexOfFirst { it.id == command?.data?.optString("action") }
-    action.setSelection(previous.coerceAtLeast(0))
+    action.setSelection(routineShortcuts.indexOfFirst { it.id == command?.data?.optString("action") }.coerceAtLeast(0))
     fields.addView(action, -1, -2)
-    val time = textField("Heure facultative (HH:MM)", maxLength = 5)
+    val time = textField("Heure quotidienne (HH:MM), facultative", maxLength = 5)
     time.setText(existing?.data?.optJSONObject("schedule")?.optString("time").orEmpty())
     fields.addView(time, -1, -2)
+    val everyday = SwitchCompat(this).apply {
+        text = "Notifier chaque jour sur cet appareil"
+        isChecked = existing?.id?.let { DailyRoutineReminder.enabled(this@editRoutine, it) } ?: false
+    }
+    fields.addView(everyday, -1, -2)
     val enabled = SwitchCompat(this).apply {
         setText(R.string.manual_routine)
         isChecked = existing?.data?.optBoolean("enabled") ?: true
@@ -144,17 +162,29 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
             time.error = "Exemple 08:30"
             return@saveDialog false
         }
+        if (everyday.isChecked && enabled.isChecked && clock.isBlank()) {
+            time.error = "Saisis l’heure de la notification"
+            return@saveDialog false
+        }
         if (account != owner) return@saveDialog true
+        val script = steps.text.toString().trim()
         val shortcut = routineShortcuts[action.selectedItemPosition]
-        val commandData = if (command != null && previous >= 0 && shortcut.id == command.data.optString("action"))
-            command.copyData() else rowData().put("parameters", org.json.JSONObject())
-        commandData.put("label", shortcut.title).put("action", shortcut.id)
-        val schedule = org.json.JSONObject()
+        val commandData = rowData().put("parameters", JSONObject().put("steps", script))
+            .put("label", script.ifEmpty { shortcut.title }).put("action", if (script.isEmpty()) shortcut.id else "routine")
+        if (routineSteps(commandData) == null) {
+            steps.error = "Utilise le volume, puis une seule ouverture à la fin"
+            return@saveDialog false
+        }
+        val schedule = JSONObject()
         if (clock.isNotEmpty()) schedule.put("time", clock)
         val routineData = (existing?.let(LocalRow::copyData) ?: rowData()).put("name", title)
             .put("command_id", commandData.getString("id")).put("enabled", enabled.isChecked).put("schedule", schedule)
         db.putAll(listOf(localRow(account, CloudTable.COMMANDS, commandData),
             localRow(account, CloudTable.AUTOMATIONS, routineData)))
+        val reminderTime = clock.takeIf { everyday.isChecked && enabled.isChecked }.orEmpty()
+        if (!DailyRoutineReminder.update(this, account, routineData.getString("id"), reminderTime)) {
+            notice("Routine enregistrée. Autorise les notifications pour activer son rappel quotidien.")
+        }
         cloud.changed(account)
         render()
         true
@@ -290,6 +320,7 @@ private fun MainActivity.removeRow(row: LocalRow, question: String) {
     confirm(question) {
         if (owner == row.owner) {
             db.remove(row)
+            if (row.table == CloudTable.AUTOMATIONS) DailyRoutineReminder.update(this, row.owner, row.id, "")
             cloud.changed(row.owner)
             render()
         }

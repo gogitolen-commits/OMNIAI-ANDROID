@@ -8,8 +8,11 @@ internal sealed interface VoiceCommand {
     data class Settings(val section: String) : VoiceCommand
     data class Volume(val percent: Int? = null, val direction: Int = 0) : VoiceCommand
     data class Alarm(val time: VoiceTime) : VoiceCommand
-    data class Reminder(val time: VoiceTime, val title: String) : VoiceCommand
+    data class CalendarDraft(val time: VoiceTime, val title: String) : VoiceCommand
+    data class Routine(val name: String) : VoiceCommand
+    data class Reminder(val time: VoiceTime, val title: String, val delayMinutes: Int? = null) : VoiceCommand
     data class Draft(val channel: String, val recipient: String, val body: String = "") : VoiceCommand
+    data object Notifications : VoiceCommand
     data object Help : VoiceCommand
     data object Stop : VoiceCommand
 }
@@ -17,7 +20,7 @@ internal sealed interface VoiceCommand {
 internal data class VoiceTime(val hour: Int, val minute: Int, val tomorrow: Boolean)
 
 internal object VoiceCommands {
-    private val chain = Regex("\\s*[,;]?\\s+(?:(?:et\\s+)?puis|(?:et\\s+)?ensuite)\\s+", RegexOption.IGNORE_CASE)
+    private val chain = Regex("\\s*[,;]?\\s+(?:(?:et\\s+)?puis|(?:et\\s+)?ensuite|et(?=\\s+(?:ouvre|lance|baisse|monte|mets|regle|arrete|arrête)\\b))\\s+", RegexOption.IGNORE_CASE)
     private val draft = Regex(
         "^(?:(?:pr[ée]pare|[ée]cris|envoie|compose)\\s+(?:moi\\s+)?)?(?:un\\s+)?(?:message\\s+(?:(?:sur|via)\\s+)?)?(whats\\s*app|sms)\\b(.*)$",
         RegexOption.IGNORE_CASE
@@ -48,7 +51,7 @@ internal object VoiceCommands {
         for (separator in chain.findAll(input)) {
             val segment = input.substring(start, separator.range.first)
             val command = single(segment) ?: return null
-            if (command is VoiceCommand.Draft || command is VoiceCommand.Reminder) break
+            if (command is VoiceCommand.Draft || command is VoiceCommand.Reminder || command is VoiceCommand.CalendarDraft) break
             plan.add(command)
             if (plan.size == 5) return null
             start = separator.range.last + 1
@@ -62,6 +65,10 @@ internal object VoiceCommands {
         val normalized = normalize(input.trimEnd('.', '!', '?'), punctuation = true)
         if (normalized in setOf("stop", "arrete", "arrete tout", "annule", "annule tout")) return VoiceCommand.Stop
         if (normalized in setOf("aide", "aide-moi", "commandes", "que peux-tu faire")) return VoiceCommand.Help
+
+        if (normalized in setOf("resume mes notifications", "resume les notifications", "lis mes notifications")) {
+            return VoiceCommand.Notifications
+        }
 
         messageWithChannel.matchEntire(input)?.let {
             val channel = if (it.groupValues[2].equals("sms", ignoreCase = true)) "sms" else "whatsapp"
@@ -78,17 +85,36 @@ internal object VoiceCommands {
         Regex("^(?:appelle|appeler|compose le num[ée]ro de)\\s+(?:le\\s+)?(.+)$", RegexOption.IGNORE_CASE)
             .matchEntire(input)?.let { return VoiceCommand.Draft("call", it.groupValues[1].take(100)) }
 
-        if (Regex("\\brappelle[ -]moi\\b|\\b(?:ajoute|cree) (?:un )?rappel\\b").containsMatchIn(normalized)) {
+        if (Regex("^(ouvre|affiche|montre) (?:le |mon )?(?:calendrier|agenda)$").matches(normalized)) {
+            return VoiceCommand.Settings("calendar")
+        }
+        Regex("^(?:lance|execute|demarre) (?:la |ma )?routine (.+)$").matchEntire(normalized)?.let {
+            return VoiceCommand.Routine(it.groupValues[1])
+        }
+        if (Regex("^(?:ajoute|cree|prepare) (?:un |une )?(?:rendez-vous|evenement|rdv)\\b").containsMatchIn(normalized)) {
             val time = timeOf(normalized) ?: return null
+            val title = input.substringAfter(':', "Rendez-vous").trim().take(200).ifBlank { "Rendez-vous" }
+            return VoiceCommand.CalendarDraft(time, title)
+        }
+
+        if (Regex("^(?:rappelle[ -]moi|(?:ajoute|cree|programme) (?:un )?rappel)\\b").containsMatchIn(normalized)) {
+            val delay = Regex("\\bdans ([0-9]{1,3}|[a-z-]+) (minute|heure)s?\\b").find(normalized)
+            val after = delay?.let { match ->
+                val amount = number(match.groupValues[1]) ?: return null
+                (amount * if (match.groupValues[2] == "heure") 60 else 1).takeIf { it in 1..1440 } ?: return null
+            }
+            val time = if (after != null) VoiceTime(0, 0, false) else timeOf(normalized) ?: return null
             val title = timeInOriginal.split(input, limit = 2).getOrNull(1)?.trim()?.take(300)
                 ?.takeIf { it.isNotBlank() } ?: "Rappel vocal"
-            return VoiceCommand.Reminder(time, title)
+            return VoiceCommand.Reminder(time, title, after)
         }
-        if (normalized.contains("alarme") || normalized.startsWith("reveille-moi")) {
+        if (Regex("^(?:(?:mets|programme|ajoute|cree|regle) (?:une |l'|mon )?alarme|reveille-moi)\\b").containsMatchIn(normalized)) {
             return VoiceCommand.Alarm(timeOf(normalized) ?: return null)
         }
 
-        if (normalized.contains("volume") || normalized in setOf("coupe le son", "remets le son")) {
+        if (Regex("^(?:mets|mettre|regle|regler|augmente|monte|baisse|diminue|coupe|remets|mute|volume)\\b")
+                .containsMatchIn(normalized) &&
+            (normalized.contains("volume") || normalized in setOf("coupe le son", "remets le son"))) {
             if (normalized.startsWith("coupe") || normalized.startsWith("mute")) return VoiceCommand.Volume(percent = 0)
             if (normalized.startsWith("remets")) return VoiceCommand.Volume(direction = 1)
             if (normalized.startsWith("monte") || normalized.startsWith("augmente")) return VoiceCommand.Volume(direction = 1)

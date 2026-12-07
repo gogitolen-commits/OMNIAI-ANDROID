@@ -35,6 +35,13 @@ internal data class ScreenReport(val source: String, val items: List<VisibleItem
 
     fun answer(question: String): String {
         val input = VoiceCommands.normalize(question)
+        if (input.contains("erreur")) {
+            val error = items.firstOrNull {
+                Regex("\\b(erreur|echec|impossible|error|refuse|indisponible)\\b")
+                    .containsMatchIn(VoiceCommands.normalize(it.text))
+            }
+            if (error != null) return "$source affiche « ${error.text} ». Vérifie les indications de l’application avant de réessayer."
+        }
         if (input.startsWith("ou ") || input.startsWith("comment ")) {
             val ignored = setOf("est", "trouve", "trouver", "bouton", "comment", "ouvre", "ecran", "aller", "dans", "avec")
             val requested = input.split(" ").filter { it.length > 2 && it !in ignored }

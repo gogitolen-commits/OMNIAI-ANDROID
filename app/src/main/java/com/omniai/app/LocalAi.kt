@@ -73,8 +73,8 @@ internal class LocalAi(context: Context) {
         }
     }
 
-    fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): LocalGeneration {
-        val request = LocalGeneration()
+    fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation {
+        val request = AssistantOperation()
         inference.execute {
             val answer = runCatching {
                 check(!request.canceled)
@@ -178,15 +178,17 @@ internal class LocalAi(context: Context) {
     }
 
     @RequiresApi(28)
-    private fun complete(prompt: String, maxTokens: Int, request: LocalGeneration): String {
+    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation): String {
         check(ready) { "Installe le modèle IA d’abord." }
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
             promptFile.writeText(prompt, Charsets.UTF_8)
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 3)
+            val contextSize = if (prompt.length <= 1800) "1536" else "3072"
+            check(!request.canceled)
             val process = ProcessBuilder(
                 runtime.absolutePath, "-m", model.absolutePath, "-f", promptFile.absolutePath,
-                "-c", "3072", "-n", maxTokens.toString(), "-t", threads.toString(), "-ngl", "0",
+                "-c", contextSize, "-n", maxTokens.toString(), "-t", threads.toString(), "-ngl", "0",
                 "--no-conversation", "--no-display-prompt", "--simple-io", "--no-warmup",
                 "--temp", "0.3", "--top-p", "0.9", "--repeat-penalty", "1.1"
             ).directory(runtime.parentFile).redirectError(File("/dev/null")).apply {
@@ -239,7 +241,16 @@ internal class LocalAi(context: Context) {
     }
 }
 
-internal class LocalGeneration {
+internal class AssistantOperation {
+    private val network = AtomicReference<HttpURLConnection?>()
+
+    fun attachConnection(connection: HttpURLConnection) {
+        network.set(connection)
+        if (canceled) network.getAndSet(null)?.disconnect()
+    }
+
+    fun detachConnection() { network.set(null) }
+
     private val canceledState = AtomicBoolean()
     private val process = AtomicReference<Process?>()
     val canceled get() = canceledState.get()
@@ -253,6 +264,9 @@ internal class LocalGeneration {
 
     fun cancel() {
         canceledState.set(true)
+        network.getAndSet(null)?.let { connection ->
+            Thread({ connection.disconnect() }, "omniai-network-stop").start()
+        }
         stopProcess(process.getAndSet(null))
     }
 

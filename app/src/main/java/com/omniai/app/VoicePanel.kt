@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -36,7 +37,7 @@ internal class VoicePanel(
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
     private val app get() = context.applicationContext as OmniaiApplication
-    private var localGeneration: LocalGeneration? = null
+    private var localGeneration: AssistantOperation? = null
     private var proposedAction: VoiceCommand? = null
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
@@ -44,6 +45,7 @@ internal class VoicePanel(
     private var pendingSpeech: Pair<Int, String>? = null
     private var active = false
     private var generation = 0
+    private var wakeMode = false
     private val orb = VoiceOrb(context)
     private val title = display("Assistant vocal", 23f, Palette.text)
     private val status = display("Dis une commande Android.", 15f, Palette.muted).apply { maxLines = 7 }
@@ -108,7 +110,13 @@ internal class VoicePanel(
             }
             addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
-        addView(card, LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            card.addView(button("Écouter « Hey OMNIAI »", Palette.elevated, Palette.text) {
+                listen(wake = true)
+            }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
+        }
+        val width = if (resources.configuration.screenWidthDp >= 600) dp(560) else -1
+        addView(card, LayoutParams(width, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(12), dp(8), dp(12), dp(12))
         })
     }
@@ -157,7 +165,7 @@ internal class VoicePanel(
         close()
     }
 
-    private fun listen() {
+    private fun listen(wake: Boolean = false) {
         if (!active) active = true
         clearProposal()
         localGeneration?.cancel()
@@ -179,13 +187,17 @@ internal class VoicePanel(
         handler.removeCallbacksAndMessages(null)
         releaseRecognizer()
         speech?.stop()
-        val recognizer = runCatching { deviceRecognizer(context) }.getOrNull()
+        val recognizer = runCatching {
+            if (wake && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            else deviceRecognizer(context)
+        }.getOrNull()
         if (recognizer == null) {
             status.text = "La reconnaissance vocale Android est indisponible. Tu peux écrire la commande."
             return
         }
         currentRecognizer = recognizer
-        status.text = "À l’écoute…"
+        wakeMode = wake
+        status.text = if (wake) "Dis « Hey OMNIAI », puis ta commande." else "À l’écoute…"
         utterance.text = ""
         orb.listening(true)
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -218,10 +230,18 @@ internal class VoicePanel(
                 releaseRecognizer()
                 orb.listening(false)
                 if (heard.isNullOrBlank()) status.text = "Aucune commande reconnue."
-                else execute(heard)
+                else if (!wakeMode) execute(heard)
+                else {
+                    val trigger = wakePhrase.find(heard)
+                    if (trigger == null) status.text = "Mot d’activation non reconnu. Touche le bouton pour réessayer."
+                    else {
+                        val request = heard.substring(trigger.range.last + 1).trimStart(' ', ',', '.', ':')
+                        if (request.isBlank()) listen() else execute(request)
+                    }
+                }
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                if (active && id == generation) {
+                if (active && id == generation && !wakeMode) {
                     utterance.text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty().take(180)
                 }
@@ -252,6 +272,11 @@ internal class VoicePanel(
         orb.listening(false)
         speech?.stop()
         utterance.text = phrase.take(160)
+        Calculator.answer(phrase)?.let { answer ->
+            status.text = answer
+            speak(answer)
+            return
+        }
         val screen = screenQuestion?.invoke(phrase) { reply ->
             if (active && id == generation) {
                 status.text = reply
@@ -269,11 +294,48 @@ internal class VoicePanel(
         }
     }
 
+    fun startSavedRoutine(id: String) {
+        val routine = app.cloud.data.get(app.cloud.owner, CloudTable.AUTOMATIONS, id)
+        val steps = routine?.let(::savedSteps)
+        if (steps == null) {
+            status.text = "Cette routine est indisponible."
+            return
+        }
+        active = true
+        runCommands(steps, ++generation)
+    }
+
+    private fun savedSteps(routine: LocalRow): List<VoiceCommand>? {
+        val cloud = app.cloud
+        if (routine.owner != cloud.owner || !routine.data.optBoolean("enabled")) return null
+        val commandId = runCatching { checkedId(routine.data.optString("command_id")) }.getOrNull() ?: return null
+        return cloud.data.get(routine.owner, CloudTable.COMMANDS, commandId)?.let { routineSteps(it.data) }
+    }
+
     private fun runCommands(commands: List<VoiceCommand>, id: Int) {
+        val cloud = app.cloud
+        val actions = commands.flatMap { command ->
+            if (command !is VoiceCommand.Routine) listOf(command) else {
+                val matches = cloud.data.list(cloud.owner, CloudTable.AUTOMATIONS).filter {
+                    VoiceCommands.normalize(it.data.optString("name")) == VoiceCommands.normalize(command.name)
+                }
+                val steps = matches.singleOrNull()?.let(::savedSteps)
+                if (steps == null) {
+                    status.text = "Routine introuvable, désactivée ou ambiguë."
+                    speak(status.text.toString())
+                    return
+                }
+                steps
+            }
+        }
+        if (actions.size > 10) {
+            status.text = "Cette suite contient trop de commandes."
+            return
+        }
         val outcome = mutableListOf<String>()
         fun advance(index: Int) {
             if (!active || generation != id || isDeviceLocked(context)) return
-            val command = commands[index]
+            val command = actions[index]
             if (command == VoiceCommand.Stop) {
                 stopAndClose()
                 return
@@ -282,7 +344,7 @@ internal class VoicePanel(
             outcome.add(response)
             status.text = response
             val next = index + 1
-            if (next == commands.size) speak(outcome.joinToString(" "))
+            if (next == actions.size) speak(outcome.joinToString(" "))
             else handler.postDelayed({ advance(next) }, 350)
         }
         advance(0)
@@ -398,6 +460,10 @@ internal class VoicePanel(
     }
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()
+
+    companion object {
+        private val wakePhrase = Regex("^\\s*(?:hey|hé|eh)\\s+omnia[ïi]\\b", RegexOption.IGNORE_CASE)
+    }
 }
 
 private class VoiceOrb(context: Context) : View(context) {
