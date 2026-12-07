@@ -685,14 +685,14 @@ class MainActivity : Activity() {
             val address = scriptAddress()
             assistantWorker.execute {
                 val result = runCatching {
-                    AssistantAnswer(ScriptClient.answer(ScriptClient.deployment(address), message, prior, memories, prefs.language),
+                    AssistantAnswer(ScriptClient.answer(ScriptClient.deployment(address), message, prior, memories, prefs.language, task),
                         mode = "apps_script")
                 }
                 main.post { finishReply(result) }
             }
         } else {
             val payload = assistantPayload(message, prior, memories, prefs.language)
-            cloud.askAssistant(chat.owner, payload, finishReply)
+            cloud.askAssistant(chat.owner, payload, task, finishReply)
         }
     }
 

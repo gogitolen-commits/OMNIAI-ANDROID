@@ -131,12 +131,13 @@ internal class CloudRepository(private val context: Context) {
         }
     }
 
-    fun askAssistant(account: String, prompt: JSONObject, result: (Result<AssistantAnswer>) -> Unit) {
+    fun askAssistant(account: String, prompt: JSONObject, operation: AssistantOperation, result: (Result<AssistantAnswer>) -> Unit) {
         execute(result) {
+            check(!operation.canceled)
             val current = session?.takeIf { it.userId == account && !signingOut }
                 ?: error("Connecte-toi à Supabase pour utiliser le serveur.")
             val active = activeSession(current)
-            api.assistant(active.access, prompt)
+            api.assistant(active.access, prompt, operation)
         }
     }
 

@@ -22,14 +22,17 @@ internal object ScriptClient {
         return url
     }
 
-    fun answer(endpoint: URL, message: String, prior: List<LocalRow>, memories: List<LocalRow>, language: String): String {
+    fun answer(endpoint: URL, message: String, prior: List<LocalRow>, memories: List<LocalRow>, language: String,
+               operation: AssistantOperation): String {
         val history = JSONArray(prior.takeLast(12).map {
             JSONObject().put("role", it.data.getString("role")).put("content", it.data.getString("content").take(2000))
         })
         val context = JSONArray(memories.map { it.data.getString("content").take(800) })
         val payload = JSONObject().put("message", message).put("prompt", message)
             .put("history", history).put("memories", context).put("language", language)
-        return readAnswer(exchange(endpoint, payload).text)
+        return readAnswer(exchange(endpoint, payload) { url, method, body ->
+            request(url, method, body, operation = operation)
+        }.text)
     }
 
     fun diagnose(endpoint: URL): String {
