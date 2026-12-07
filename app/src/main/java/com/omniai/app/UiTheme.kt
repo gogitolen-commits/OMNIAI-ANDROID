@@ -39,7 +39,7 @@ internal fun View.pressedSurface(color: Int, radius: Int, border: Int = Color.TR
     RippleDrawable(ColorStateList.valueOf(0x24FFFFFF), rounded(color, radius, border), rounded(Color.WHITE, radius))
 
 internal enum class Icon {
-    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER
+    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER, CAMERA, PHOTO, SCREEN, STOP
 }
 
 internal class Glyph(context: android.content.Context, private val icon: Icon, private val tint: Int) : View(context) {
@@ -59,6 +59,25 @@ internal class Glyph(context: android.content.Context, private val icon: Icon, p
         canvas.translate((width - side) / 2, (height - side) / 2)
         canvas.scale(side / 24, side / 24)
         when (icon) {
+            Icon.CAMERA -> {
+                canvas.drawRoundRect(2f, 7f, 22f, 20f, 3f, 3f, paint)
+                lines(canvas, 7f, 7f, 9f, 4f, 15f, 4f, 17f, 7f)
+                canvas.drawCircle(12f, 13f, 3.4f, paint)
+            }
+            Icon.PHOTO -> {
+                canvas.drawRoundRect(3f, 3f, 21f, 21f, 3f, 3f, paint)
+                canvas.drawCircle(8f, 8f, 1.5f, paint)
+                lines(canvas, 4f, 18f, 9f, 13f, 12f, 16f, 16f, 11f, 20f, 15f)
+            }
+            Icon.SCREEN -> {
+                canvas.drawRoundRect(2f, 4f, 22f, 17f, 2f, 2f, paint)
+                lines(canvas, 12f, 17f, 12f, 21f)
+                lines(canvas, 8f, 21f, 16f, 21f)
+            }
+            Icon.STOP -> {
+                canvas.drawCircle(12f, 12f, 9f, paint)
+                canvas.drawRoundRect(9f, 9f, 15f, 15f, 1f, 1f, paint)
+            }
             Icon.BACK -> {
                 lines(canvas, 14.5f, 5.5f, 8f, 12f, 14.5f, 18.5f)
                 canvas.drawLine(8f, 12f, 20f, 12f, paint)

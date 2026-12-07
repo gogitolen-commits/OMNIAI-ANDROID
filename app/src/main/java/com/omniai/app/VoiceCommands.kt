@@ -30,8 +30,8 @@ internal object VoiceCommands {
     private val bodySeparator = Regex("\\s+(?:en disant|disant|avec (?:le texte|comme texte)|message)\\s+|\\s*:\\s*", RegexOption.IGNORE_CASE)
     private val recipientPrefix = Regex("^\\s*(?:[àa]|pour)\\s+", RegexOption.IGNORE_CASE)
     private val messageWithChannel = Regex(
-        "^(?:dis|[ée]cris|r[ée]ponds|envoie (?:un )?message)\\s+(?:[àa]|pour)\\s+(.+?)\\s+(?:sur|via|par)\\s+" +
-            "(whats\\s*app|sms)(?:\\s*:\\s*|\\s+(?:en disant|disant|avec le texte)\\s+)(.*)$",
+        "^(?:dis|[ée]cris|r[ée]dige(?: un message)?|pr[ée]pare (?:un )?message|r[ée]ponds|envoie (?:un )?message)\\s+(?:[àa]|pour)\\s+(.+?)\\s+(?:sur|via|par)\\s+" +
+            "(whats\\s*app|sms)(?:\\s*:\\s*|\\s+(?:en disant|disant|avec le texte|que)\\s+)(.*)$",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val timePattern = Regex("\\b(?:a|vers)\\s+([0-9]{1,2}|[a-z-]+)(?:\\s*(?:h(?:eures?)?|:)\\s*([0-9]{1,2}|[a-z-]+)?)?(?=\\s|$)")
@@ -45,7 +45,8 @@ internal object VoiceCommands {
         "soixante-dix" to 70, "quatre-vingts" to 80, "quatre-vingt-dix" to 90, "cent" to 100)
 
     fun parse(transcript: String): List<VoiceCommand>? {
-        val input = transcript.trim().replaceFirst(
+        val spoken = wakeCommand(transcript)?.takeIf { it.isNotBlank() } ?: transcript
+        val input = spoken.trim().replaceFirst(
             Regex("^(?:(?:peux|pourrais|veux)[ -]tu|est[ -]ce que tu peux)\\s+", RegexOption.IGNORE_CASE), "")
         if (input.isEmpty()) return null
         val plan = mutableListOf<VoiceCommand>()
@@ -74,7 +75,9 @@ internal object VoiceCommands {
 
         messageWithChannel.matchEntire(input)?.let {
             val channel = if (it.groupValues[2].equals("sms", ignoreCase = true)) "sms" else "whatsapp"
-            return VoiceCommand.Draft(channel, it.groupValues[1].trim().take(100), it.groupValues[3].trim().take(2000))
+            val destination = it.groupValues[1].trim().take(100)
+            val body = it.groupValues[3].trim().take(2000)
+            return VoiceCommand.Draft(channel, destination, body)
         }
         draft.matchEntire(input)?.let {
             val channel = if (it.groupValues[1].lowercase(Locale.ROOT).replace(" ", "") == "sms") "sms" else "whatsapp"

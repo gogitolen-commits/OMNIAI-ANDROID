@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -42,6 +43,13 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     private var report: ScreenReport? = null
     private var waiting: ((ScreenReport?) -> Unit)? = null
     private var screenGeneration: AssistantOperation? = null
+    private data class VisionRequest(val question: String, val reply: (String) -> Unit) {
+        var bounds: android.graphics.Rect? = null
+        var bitmap: Bitmap? = null
+    }
+    private var pendingVision: VisionRequest? = null
+    private var screenImage: java.io.File? = null
+    private var sceneAnswer = ""
     private val refreshLoop = object : Runnable {
         override fun run() {
             if (!shown || !live) return
@@ -63,7 +71,16 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         return VoicePanel(sessionContext, ::openFromSession, { hide() }, {
             openFromSession(Intent(sessionContext, MainActivity::class.java).putExtra("voice_settings", true))
             hide()
-        }, ::askAboutScreen, ::toggleLive).also { panel = it }
+        }, ::askAboutScreen, ::toggleLive, camera = {
+            openFromSession(Intent(sessionContext, VoiceToolActivity::class.java).putExtra("voice_camera", true))
+            hide()
+        }, cancelScreen = {
+            revision++
+            waiting = null
+            pendingVision?.let { finishVisionRequest(it) }
+            screenGeneration?.cancel()
+            screenGeneration = null
+        }).also { panel = it }
     }
 
     @Suppress("DEPRECATION")
@@ -114,6 +131,19 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
             main.post {
                 if (!shown || requested != revision || !contextAllowed()) return@post
                 report = value
+                pendingVision?.let { vision ->
+                    val bounds = runCatching {
+                        if (value == null || structure?.windowNodeCount != 1) null
+                        else structure.getWindowNodeAt(0).let {
+                            android.graphics.Rect(it.left, it.top, it.left + it.width, it.top + it.height)
+                        }
+                    }.getOrNull()
+                    if (bounds == null) finishVisionRequest(vision, unavailable)
+                    else {
+                        vision.bounds = bounds
+                        examineScreenshot(vision)
+                    }
+                }
                 val callback = waiting
                 waiting = null
                 callback?.invoke(value)
@@ -124,10 +154,93 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
     }
 
+    override fun onHandleScreenshot(screenshot: Bitmap?) {
+        val request = pendingVision ?: return
+        if (!shown || !contextAllowed() || screenshot == null) {
+            finishVisionRequest(request, "Android ne fournit pas l’image de cet écran.")
+            return
+        }
+        request.bitmap = screenshot
+        examineScreenshot(request)
+    }
+
+    private fun finishVisionRequest(request: VisionRequest, message: String? = null) {
+        if (pendingVision !== request) return
+        pendingVision = null
+        request.bitmap = null
+        applyScreenPolicy()
+        message?.let(request.reply)
+    }
+
+    private fun examineScreenshot(request: VisionRequest) {
+        val image = request.bitmap ?: return
+        val bounds = request.bounds ?: return
+        val revisionAtCapture = revision
+        finishVisionRequest(request)
+        analyzer.execute {
+            val file = runCatching {
+                require(image.width > 0 && image.height > 0 && image.width.toLong() * image.height <= 20_000_000)
+                require(bounds.intersect(0, 0, image.width, image.height))
+                val margin = (sessionContext.resources.displayMetrics.density * 24).toInt()
+                bounds.inset(0, margin)
+                require(bounds.width() >= 96 && bounds.height() >= 96)
+                if (Build.VERSION.SDK_INT >= 28) require(image.width >= bounds.right && image.height >= bounds.bottom)
+                val content = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height())
+                val software = if (Build.VERSION.SDK_INT >= 26 && content.config == Bitmap.Config.HARDWARE) {
+                    content.copy(Bitmap.Config.ARGB_8888, false)
+                } else content
+                val edge = maxOf(software.width, software.height)
+                val (width, height) = visionDimensions(software.width, software.height)
+                val reduced = if (edge > maxOf(width, height)) Bitmap.createScaledBitmap(software, width, height, true)
+                    else software
+                val pixels = (0..8).flatMap { y -> (0..8).map { x ->
+                    reduced.getPixel(x * (reduced.width - 1) / 8, y * (reduced.height - 1) / 8)
+                } }
+                require(pixels.distinct().size >= 4)
+                val ocr = com.google.mlkit.vision.text.TextRecognition.getClient(
+                    com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+                ).use { recognizer ->
+                    val task = recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(reduced, 0))
+                    com.google.android.gms.tasks.Tasks.await(task, 8, java.util.concurrent.TimeUnit.SECONDS).text
+                }
+                require(!ScreenPrivacy.blocksText(ocr))
+                storeVisionImage(sessionContext, reduced)
+            }.getOrNull()
+            main.post {
+                if (!shown || !contextAllowed() || revision != revisionAtCapture) file?.delete()
+                else if (file == null) request.reply("Android n’a pas fourni une capture exploitable.")
+                else {
+                    screenImage?.delete()
+                    screenImage = file
+                    answerScreenImage(file, request.question, request.reply)
+                }
+            }
+        }
+    }
+
+    private fun answerScreenImage(file: java.io.File, question: String, reply: (String) -> Unit) {
+        val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
+        if (!ai.visionReady) {
+            reply("Installe la vision locale dans OMNIAI pour analyser une image d’écran.")
+            return
+        }
+        panel?.screenStatus("Analyse visuelle sur l’appareil…", false)
+        screenGeneration = ai.look(file, visionQuestion(question, sceneAnswer)) { result ->
+            screenGeneration = null
+            if (shown && contextAllowed() && screenImage == file) {
+                val text = result.getOrElse { "La vision locale n’a pas pu analyser cet écran." }
+                if (result.isSuccess) sceneAnswer = text.take(450)
+                reply(text)
+            }
+        }
+    }
+
     private fun askAboutScreen(question: String, reply: (String) -> Unit): Boolean {
         val query = VoiceCommands.normalize(question)
-        val instruction = isScreenRequest(query)
-        if (!instruction) return false
+        val visual = query.startsWith("regarde cet ecran") || query.startsWith("analyse visuellement")
+        val followUp = screenImage != null && Regex("\\b(image|capture|bouton|ecran)\\b").containsMatchIn(query)
+        if (!visual && !followUp && !isScreenRequest(query)) return false
+        pendingVision?.let { finishVisionRequest(it) }
         screenGeneration?.cancel()
         screenGeneration = null
         if (Build.VERSION.SDK_INT < 26) {
@@ -136,6 +249,32 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
         if (!contextAllowed()) {
             reply("Active le contexte d’écran dans l’onglet Android d’OMNIAI, puis utilise le geste Assistant.")
+            return true
+        }
+        if (visual) {
+            val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
+            if (!ai.visionReady) {
+                reply("Installe la vision locale dans OMNIAI. Tu peux encore demander une analyse du texte de l’écran.")
+                return true
+            }
+            if (live) stopLive()
+            screenImage?.delete()
+            screenImage = null
+            sceneAnswer = ""
+            report = null
+            waiting = null
+            revision++
+            val request = VisionRequest(question, reply)
+            pendingVision = request
+            panel?.screenStatus("Demande de capture ponctuelle à Android…", false)
+            applyScreenPolicy()
+            runCatching { show(Bundle().apply { putBoolean(REFRESH, true) }, SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT) }
+                .onFailure { finishVisionRequest(request, unavailable) }
+            main.postDelayed({ finishVisionRequest(request, unavailable) }, 5_000)
+            return true
+        }
+        if (followUp && requestedTranslation(question) == null) {
+            screenImage?.let { answerScreenImage(it, question, reply) }
             return true
         }
         val answer: (ScreenReport?) -> Unit = { current ->
@@ -220,7 +359,12 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     private fun contextAllowed() = Build.VERSION.SDK_INT >= 26 && isScreenContextEnabled(sessionContext) && !isDeviceLocked(sessionContext)
 
     private fun applyScreenPolicy() {
-        setDisabledShowContext(if (contextAllowed()) SHOW_WITH_SCREENSHOT else SHOW_WITH_SCREENSHOT or SHOW_WITH_ASSIST)
+        val blocked = when {
+            !contextAllowed() -> SHOW_WITH_SCREENSHOT or SHOW_WITH_ASSIST
+            pendingVision == null -> SHOW_WITH_SCREENSHOT
+            else -> 0
+        }
+        setDisabledShowContext(blocked)
     }
 
     private fun clearLocalState() {
@@ -229,6 +373,10 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         main.removeCallbacksAndMessages(null)
         waiting = null
         report = null
+        pendingVision?.let { finishVisionRequest(it) }
+        screenImage?.delete()
+        screenImage = null
+        sceneAnswer = ""
         screenGeneration?.cancel()
         screenGeneration = null
     }
@@ -246,23 +394,90 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
 class VoiceToolActivity : Activity() {
     private lateinit var panel: VoicePanel
+    private val mediaWorker = Executors.newSingleThreadExecutor()
+    private var photoOutput: java.io.File? = null
+    private var localImage: java.io.File? = null
+    private var mediaGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setBackgroundDrawableResource(android.R.color.transparent)
-        panel = VoicePanel(this, { startActivity(it) }, { finish() }, { askForMicrophone() })
+        photoOutput = savedInstanceState?.getString("camera_file")?.let { java.io.File(it) }
+        panel = VoicePanel(this, { startActivity(it) }, { finish() }, { askForMicrophone() },
+            camera = ::takePhoto, gallery = ::choosePhoto, immersive = true)
         setContentView(panel)
         panel.post {
             val routine = intent.getStringExtra("routine_id")
+            val imagePath = intent.getStringExtra("chat_image")
             if (routine != null) {
                 if (savedInstanceState == null) panel.startSavedRoutine(routine)
+            } else if (imagePath != null) {
+                panel.activate(listenNow = false)
+                val file = java.io.File(imagePath)
+                if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) panel.attachImage(file)
+            } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
+                panel.activate(listenNow = false)
+                takePhoto()
             } else panel.activate(listenNow = hasMicrophone(this) && savedInstanceState == null)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("camera_file", photoOutput?.absolutePath)
     }
 
     override fun onStop() {
         panel.deactivate()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        mediaGeneration++
+        mediaWorker.shutdown()
+        if (!isChangingConfigurations) photoOutput?.delete()
+        localImage?.delete()
+        super.onDestroy()
+    }
+
+    private fun takePhoto() {
+        runCatching { takeChatPhoto(VOICE_CAMERA) }.onSuccess { photoOutput = it }.onFailure {
+            panel.screenStatus("L’appareil photo est indisponible.", false)
+        }
+    }
+
+    private fun choosePhoto() {
+        runCatching { startActivityForResult(imagePicker(), VOICE_IMAGE) }.onFailure {
+            panel.screenStatus("Le sélecteur d’images est indisponible.", false)
+        }
+    }
+
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request != VOICE_IMAGE && request != VOICE_CAMERA) return
+        panel.activate(listenNow = false)
+        val original = if (request == VOICE_CAMERA) photoOutput.also { photoOutput = null } else null
+        if (result != RESULT_OK) {
+            original?.delete()
+            return
+        }
+        val uri = if (original != null) androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", original)
+            else data?.data ?: return
+        val id = ++mediaGeneration
+        mediaWorker.execute {
+            val prepared = runCatching { prepareVisionImage(applicationContext, uri) }.getOrNull()
+            original?.delete()
+            runOnUiThread {
+                if (isDestroyed || id != mediaGeneration) prepared?.delete()
+                else if (prepared == null) panel.screenStatus("Cette image ne peut pas être lue.", false)
+                else {
+                    localImage?.delete()
+                    localImage = prepared
+                    panel.attachImage(prepared)
+                }
+            }
+        }
     }
 
     private fun askForMicrophone() {
@@ -273,6 +488,11 @@ class VoiceToolActivity : Activity() {
     override fun onRequestPermissionsResult(request: Int, permission: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(request, permission, results)
         if (request == AppAccess.MICROPHONE.request) panel.activate(listenNow = hasMicrophone(this))
+    }
+
+    companion object {
+        private const val VOICE_CAMERA = 51
+        private const val VOICE_IMAGE = 52
     }
 }
 
@@ -288,6 +508,11 @@ internal fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEE
     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
+internal fun privateVoiceRecognizer(context: Context): SpeechRecognizer? =
+    if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+    } else null
 
 internal fun deviceRecognizer(context: Context): SpeechRecognizer? {
     if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

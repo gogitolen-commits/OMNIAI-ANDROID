@@ -11,8 +11,8 @@ android {
         applicationId = "com.omniai.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.1"
+        versionCode = 10
+        versionName = "2.0.0"
         if (providers.gradleProperty("omniaiArm64Only").orNull == "true") {
             ndk.abiFilters.add("arm64-v8a")
         }

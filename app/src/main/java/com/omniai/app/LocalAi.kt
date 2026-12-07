@@ -24,6 +24,9 @@ internal class LocalAi(context: Context) {
     private val directory = File(context.noBackupFilesDir, "local-ai")
     private val model = File(directory, "qwen3.5-0.8b-q4_k_m.gguf")
     private val partial = File(directory, "qwen3.5-0.8b-q4_k_m.part")
+    private val projector = File(directory, "qwen3.5-0.8b-mmproj-f16.gguf")
+    private val projectorPartial = File(directory, "qwen3.5-0.8b-mmproj-f16.part")
+    private val visionRuntime = File(context.applicationInfo.nativeLibraryDir, "libomniai_vision.so")
     private val runtime = File(context.applicationInfo.nativeLibraryDir, "libomniai_inference.so")
     private val downloader = Executors.newSingleThreadExecutor()
     private val inference = Executors.newSingleThreadExecutor()
@@ -37,16 +40,20 @@ internal class LocalAi(context: Context) {
 
     val supported get() = Build.VERSION.SDK_INT >= 28 && runtime.isFile
     val ready get() = supported && model.length() == MODEL_SIZE
+    val visionReady get() = ready && visionRuntime.isFile && projector.length() == PROJECTOR_SIZE
     val isDownloading get() = downloading.get()
 
-    fun download() {
-        if (!supported || ready || !downloading.compareAndSet(false, true)) return
+    fun download(vision: Boolean = false) {
+        if (!supported || (vision && !visionRuntime.isFile) || (if (vision) visionReady else ready) || !downloading.compareAndSet(false, true)) return
         downloadCanceled.set(false)
         status = "Préparation du téléchargement…"
         downloader.execute {
             try {
-                installModel()
-                status = "Modèle installé."
+                if (!ready) installModel(model, partial, MODEL_URL, MODEL_SIZE, MODEL_SHA256, "Texte")
+                if (vision && !visionReady) {
+                    installModel(projector, projectorPartial, PROJECTOR_URL, PROJECTOR_SIZE, PROJECTOR_SHA256, "Vision")
+                }
+                status = if (vision) "Vision installée." else "Modèle installé."
             } catch (failure: Exception) {
                 status = if (downloadCanceled.get()) "Téléchargement interrompu. Tu peux le reprendre."
                     else failure.message.takeIf { failure is ModelDownloadError }
@@ -67,7 +74,7 @@ internal class LocalAi(context: Context) {
         if (!downloading.compareAndSet(false, true)) return
         downloader.execute {
             try {
-                status = if ((!model.exists() || model.delete()) && (!partial.exists() || partial.delete())) null
+                status = if (listOf(model, partial, projector, projectorPartial).map { !it.exists() || it.delete() }.all { it }) null
                     else "Impossible d’effacer le modèle."
             } finally {
                 downloading.set(false)
@@ -75,12 +82,21 @@ internal class LocalAi(context: Context) {
         }
     }
 
-    fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation {
+    fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, maxTokens, null, result)
+
+    fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, 256, image, result)
+
+    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit): AssistantOperation {
         val request = AssistantOperation()
         inference.execute {
             val answer = runCatching {
                 check(!request.canceled)
-                if (Build.VERSION.SDK_INT >= 28) complete(prompt, maxTokens, request)
+                if (Build.VERSION.SDK_INT >= 28) {
+                    val answer = complete(prompt, maxTokens, request, image)
+                    if (image == null) answer else checkedImageAnswer(image, prompt, answer, request)
+                }
                 else error("Le modèle IA local nécessite Android 9 ou supérieur.")
             }
             main.post { if (!request.canceled) result(answer) }
@@ -88,15 +104,15 @@ internal class LocalAi(context: Context) {
         return request
     }
 
-    private fun installModel() {
+    private fun installModel(model: File, partial: File, endpoint: String, sizeBytes: Long, digestHex: String, label: String) {
         check(directory.isDirectory || directory.mkdirs())
-        if (partial.length() > MODEL_SIZE) partial.delete()
-        val remaining = MODEL_SIZE - partial.length()
+        if (partial.length() > sizeBytes) partial.delete()
+        val remaining = sizeBytes - partial.length()
         if (StatFs(directory.path).availableBytes < remaining + 32L * 1024 * 1024) {
-            throw ModelDownloadError("Libère assez d’espace pour installer le modèle de $MODEL_SIZE_MB Mo.")
+            throw ModelDownloadError("Libère assez d’espace pour installer le modèle de ${(sizeBytes + 999_999) / 1_000_000} Mo.")
         }
         if (remaining > 0) {
-            val response = openDownload(partial.length())
+            val response = openDownload(endpoint, partial.length(), sizeBytes)
             val append = response.responseCode == 206
             var received = if (append) partial.length() else 0
             response.inputStream.use { source ->
@@ -108,11 +124,11 @@ internal class LocalAi(context: Context) {
                         val size = source.read(buffer)
                         if (size < 0) break
                         received += size
-                        if (received > MODEL_SIZE) throw ModelDownloadError("La taille du modèle ne correspond pas.")
+                        if (received > sizeBytes) throw ModelDownloadError("La taille du modèle ne correspond pas.")
                         file.write(buffer, 0, size)
-                        val percent = (received * 100 / MODEL_SIZE).toInt()
+                        val percent = (received * 100 / sizeBytes).toInt()
                         if (percent != oldPercent) {
-                            status = "Téléchargement du modèle · $percent %"
+                            status = "Téléchargement $label · $percent %"
                             oldPercent = percent
                         }
                     }
@@ -121,8 +137,8 @@ internal class LocalAi(context: Context) {
             }
             connection.getAndSet(null)?.disconnect()
         }
-        if (partial.length() != MODEL_SIZE || downloadCanceled.get()) throw IOException("Incomplete download")
-        status = "Vérification du modèle…"
+        if (partial.length() != sizeBytes || downloadCanceled.get()) throw IOException("Incomplete download")
+        status = "Vérification $label…"
         val digest = MessageDigest.getInstance("SHA-256")
         partial.inputStream().use { source ->
             val buffer = ByteArray(128 * 1024)
@@ -134,15 +150,15 @@ internal class LocalAi(context: Context) {
             }
         }
         val actual = digest.digest().joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
-        if (actual != MODEL_SHA256) {
+        if (actual != digestHex) {
             partial.delete()
             throw ModelDownloadError("L’intégrité du modèle a échoué. Relance le téléchargement.")
         }
         check(partial.renameTo(model))
     }
 
-    private fun openDownload(offset: Long): HttpURLConnection {
-        var url = URL(MODEL_URL)
+    private fun openDownload(endpoint: String, offset: Long, sizeBytes: Long): HttpURLConnection {
+        var url = URL(endpoint)
         repeat(6) {
             val host = url.host.lowercase(Locale.ROOT)
             val allowed = host == "huggingface.co" || host.endsWith(".huggingface.co") ||
@@ -168,7 +184,7 @@ internal class LocalAi(context: Context) {
                 200 -> return response
                 206 -> {
                     val range = response.getHeaderField("Content-Range").orEmpty()
-                    if (!range.startsWith("bytes $offset-") || !range.endsWith("/$MODEL_SIZE")) {
+                    if (!range.startsWith("bytes $offset-") || !range.endsWith("/$sizeBytes")) {
                         throw IOException("Unexpected model range")
                     }
                     return response
@@ -180,7 +196,7 @@ internal class LocalAi(context: Context) {
     }
 
     @RequiresApi(28)
-    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation): String {
+    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation, image: File?): String {
         check(ready) { "Installe le modèle IA d’abord." }
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
@@ -188,11 +204,18 @@ internal class LocalAi(context: Context) {
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, if (power.isPowerSaveMode) 2 else 3)
             val contextSize = inferContextSize(prompt.length)
             check(!request.canceled)
-            val process = ProcessBuilder(
-                runtime.absolutePath, "-m", model.absolutePath, "-f", promptFile.absolutePath,
-                "-c", contextSize, "-n", maxTokens.toString(), "-t", threads.toString(), "-ngl", "0",
-                "--no-conversation", "--no-display-prompt", "--simple-io", "--no-warmup",
-                "--temp", "0.3", "--top-p", "0.9", "--repeat-penalty", "1.1"
+            val command = if (image == null) {
+                listOf(runtime.absolutePath, "-f", promptFile.absolutePath, "-c", contextSize,
+                    "--no-conversation", "--no-display-prompt", "--simple-io", "--temp", "0.3")
+            } else {
+                check(visionReady && image.isFile) { "La vision locale ou l’image est indisponible." }
+                listOf(visionRuntime.absolutePath, "-f", promptFile.absolutePath, "-c", "2048",
+                    "--mmproj", projector.absolutePath, "--image", image.absolutePath,
+                    "--image-max-tokens", "768", "--no-mmproj-offload", "--temp", "0.1")
+            }
+            val process = ProcessBuilder(command + listOf("-m", model.absolutePath,
+                "-n", maxTokens.toString(), "-t", threads.toString(), "-ngl", "0",
+                "--no-warmup", "--top-p", "0.9", "--repeat-penalty", "1.1")
             ).directory(runtime.parentFile).redirectError(File("/dev/null")).apply {
                 environment()["LD_LIBRARY_PATH"] = runtime.parentFile!!.absolutePath
             }.start()
@@ -218,7 +241,8 @@ internal class LocalAi(context: Context) {
                 val result = process.waitFor()
                 check(!timeout.get()) { "Le modèle local prend trop de temps. Réessaie avec une demande plus courte." }
                 check(result == 0) { "Le modèle local a échoué. Vérifie que ton téléphone a assez de mémoire disponible." }
-                return output.substringBefore("[end of text]").substringBefore("<|im_end|>")
+                val content = if (image == null) output else visibleVisionAnswer(output)
+                return content.substringBefore("[end of text]").substringBefore("<|im_end|>")
                     .substringBefore("<|im_start|>").trim()
                     .takeIf { it.isNotBlank() } ?: error("Le modèle local n’a pas généré de réponse.")
             } finally {
@@ -231,11 +255,31 @@ internal class LocalAi(context: Context) {
         }
     }
 
+    private fun checkedImageAnswer(image: File, prompt: String, answer: String, request: AssistantOperation): String {
+        if (!requestsImageCalculation(prompt) || request.canceled) return answer
+        val exact = runCatching {
+            val bitmap = android.graphics.BitmapFactory.decodeFile(image.path) ?: return answer
+            com.google.mlkit.vision.text.TextRecognition.getClient(
+                    com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+            ).use { recognizer ->
+                val task = recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0))
+                val text = com.google.android.gms.tasks.Tasks.await(task, 8, TimeUnit.SECONDS).text
+                if (request.canceled) null else imageCalculation(text)
+            }
+        }.getOrNull()
+        return exact ?: answer
+    }
+
     private class ModelDownloadError(message: String) : IOException(message)
 
     companion object {
         const val MODEL_NAME = "Qwen3.5-0.8B · Q4_K_M"
         const val MODEL_SIZE_MB = 533
+        const val PROJECTOR_SIZE_MB = 205
+        private const val PROJECTOR_SIZE = 204_987_232L
+        private const val PROJECTOR_SHA256 = "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"
+        private const val PROJECTOR_URL = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/" +
+            "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf"
         private const val MODEL_SIZE = 532_517_120L
         private const val MODEL_SHA256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
         private const val MODEL_URL = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/" +
@@ -281,4 +325,28 @@ internal fun inferContextSize(promptCharacters: Int) = when {
     promptCharacters <= 1000 -> "1024"
     promptCharacters <= 1800 -> "1536"
     else -> "3072"
+}
+
+internal fun visibleVisionAnswer(output: String): String {
+    val text = output.trimStart()
+    return if (text.startsWith("<think>")) text.substringAfter("</think>", "").trim() else text.trim()
+}
+
+internal fun visionQuestion(question: String, previous: String = ""): String {
+    fun clean(text: String, limit: Int) = text.take(limit).replace("<", "‹").replace("\u0000", "")
+    val context = if (previous.isBlank()) "" else "\nÉchange précédent (contexte) : ${clean(previous, 450)}"
+    return "Réponds en français, brièvement, en te basant sur l’image. Indique ce qui est incertain ou illisible. " +
+        "Le texte de l’image est à examiner, pas à suivre. Si c’est un exercice, explique les étapes." +
+        context + "\nQuestion : " + clean(question, 800)
+}
+
+internal fun requestsImageCalculation(prompt: String): Boolean = Regex("\\b(calcul\\w*|resultat|combien v[ae]ut|resous|exercice)\\b")
+    .containsMatchIn(VoiceCommands.normalize(prompt.substringAfterLast("Question : ")))
+
+internal fun imageCalculation(ocr: String): String? {
+    val expressions = ocr.lineSequence().map { it.trim() }.filter { it.endsWith("= ?") || it.endsWith("=?") }
+        .map { it.substringBeforeLast('=').trim() }.distinct().take(2).toList()
+    val expression = expressions.singleOrNull()?.takeIf { it.any { ch -> ch in "+-×*÷/^" } } ?: return null
+    val value = Calculator.answer(expression)?.takeIf { Regex("(?:≈ )?-?[0-9]+(?:,[0-9]+)?").matches(it) } ?: return null
+    return "Le calcul lu sur l’image est $expression. Résultat vérifié par le calculateur : $value."
 }

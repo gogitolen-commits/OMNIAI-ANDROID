@@ -2,7 +2,7 @@ name: Build OMNIAI APK
 
 on:
   pull_request:
-    branches: [ main, 'codex/omniai-1.6.0' ]
+    branches: [ main, 'codex/omniai-1.6.1' ]
   push:
     branches: [ main ]
   workflow_dispatch:
@@ -64,6 +64,8 @@ jobs:
           grep -Fx "native-code: 'arm64-v8a'" apk-metadata.txt
           unzip -Z1 "$apk" > apk-files.txt
           grep -Fx 'lib/arm64-v8a/libomniai_inference.so' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libomniai_vision.so' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libmtmd.so' apk-files.txt
           "$tools/aapt2" dump resources "$apk" > apk-resources.txt
           grep -F 'drawable/ic_omniai' apk-resources.txt
           mkdir -p dist
