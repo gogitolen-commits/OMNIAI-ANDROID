@@ -644,7 +644,8 @@ class MainActivity : Activity() {
     }
 
     private fun receiveImage(uri: android.net.Uri, camera: java.io.File? = null) {
-        val request = ++assistantState.imageLoad
+        assistantState.imageLoad += 1
+        val request = assistantState.imageLoad
         assistantWorker.execute {
             val result = runCatching { prepareVisionImage(applicationContext, uri) }
             camera?.delete()
