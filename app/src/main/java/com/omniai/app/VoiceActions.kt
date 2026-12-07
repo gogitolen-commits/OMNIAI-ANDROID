@@ -163,7 +163,7 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         cloud.changed(owner)
         record("reminder")
         val scheduled = ReminderNotificationJob.schedule(context, owner, id, date.timeInMillis)
-        return if (scheduled) {
+        return if (scheduled && ReminderNotificationJob.canNotify(context)) {
             val time = VoiceTime(date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), false)
             "Rappel enregistré à " + spokenTime(time) + "."
         }
@@ -233,7 +233,6 @@ internal class ReminderNotificationJob : JobService() {
             (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
         fun schedule(context: Context, owner: String, id: String, due: Long): Boolean {
-            if (!canNotify(context)) return false
             val scheduler = context.getSystemService(JobScheduler::class.java)
             val extras = PersistableBundle().apply {
                 putString("owner", owner)

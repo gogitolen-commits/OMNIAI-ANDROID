@@ -149,10 +149,11 @@ internal class VoicePanel(
         })
     }
 
-    fun activate() {
+    fun activate(listenNow: Boolean = true) {
         if (!isAttachedToWindow) return
         active = true
-        listen()
+        if (listenNow) listen()
+        else status.text = "Touche Micro pour parler, ou écris une commande."
     }
 
     fun screenStatus(message: String, live: Boolean) {

@@ -196,10 +196,13 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
             localRow(account, CloudTable.AUTOMATIONS, routineData)))
         val reminderTime = clock.takeIf { everyday.isChecked && enabled.isChecked }.orEmpty()
         if (!DailyRoutineReminder.update(this, account, routineData.getString("id"), reminderTime)) {
-            notice("Routine enregistrée. Autorise les notifications pour activer son rappel quotidien.")
+            notice("Routine enregistrée. Android n’a pas pu planifier son rappel quotidien.")
         }
         cloud.changed(account)
         render()
+        if (reminderTime.isNotEmpty() && !ReminderNotificationJob.canNotify(this)) {
+            configureRuntimeAccess(AppAccess.REMINDERS)
+        }
         true
     }
 }
@@ -231,6 +234,8 @@ private fun MainActivity.newReminder() {
     val fields = dialogFields()
     val name = textField("Titre du rappel", maxLength = 300)
     fields.addView(name, -1, -2)
+    val notify = SwitchCompat(this).apply { text = "Afficher une notification à l’heure choisie" }
+    fields.addView(notify, -1, -2)
     saveDialog("Ajouter un rappel", fields, "Choisir la date") {
         val title = name.text.toString().trim()
         if (title.isEmpty()) {
@@ -247,6 +252,11 @@ private fun MainActivity.newReminder() {
                     db.change(account, CloudTable.REMINDERS, data.getString("id"), data)
                     cloud.changed(account)
                     render()
+                    if (notify.isChecked) {
+                        if (!ReminderNotificationJob.schedule(this, account, data.getString("id"), date.timeInMillis)) {
+                            notice("Rappel enregistré. Android n’a pas pu planifier sa notification.")
+                        } else if (!ReminderNotificationJob.canNotify(this)) configureRuntimeAccess(AppAccess.REMINDERS)
+                    }
                 }
             }, date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), true).show()
         }, date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH)).show()

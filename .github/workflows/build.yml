@@ -2,7 +2,7 @@ name: Build OMNIAI APK
 
 on:
   pull_request:
-    branches: [ main, 'codex/omniai-1.4.0' ]
+    branches: [ main, 'codex/omniai-1.6.0' ]
   push:
     branches: [ main ]
   workflow_dispatch:
@@ -58,6 +58,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$tools/apksigner" verify "$apk"
+          python3 .github/verify-apk-access.py "$tools/aapt" "$apk"
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/aapt" dump badging "$apk" > apk-metadata.txt
           grep -Fx "native-code: 'arm64-v8a'" apk-metadata.txt

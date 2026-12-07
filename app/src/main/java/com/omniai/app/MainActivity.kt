@@ -1,6 +1,5 @@
 package com.omniai.app
 
-import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
 import android.app.AlertDialog
@@ -51,6 +50,7 @@ class MainActivity : Activity() {
     private var tab = "assistant"
     private var allChats = false
     private var page = ""
+    private var firstRun = false
     private var conversation: String? = null
     private var composer: EditText? = null
     private var draft = ""
@@ -108,8 +108,16 @@ class MainActivity : Activity() {
         tab = savedInstanceState?.getString("tab") ?: "assistant"
         page = savedInstanceState?.getString("page").orEmpty()
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
-        if (savedInstanceState == null && intent.getBooleanExtra("voice_settings", false)) tab = "android"
-        if (savedInstanceState == null && intent.getBooleanExtra("open_routines", false)) {
+        firstRun = !localConfig.getBoolean("access_guide_seen", false)
+        if (firstRun && savedInstanceState == null) {
+            tab = "account"
+            page = "access_welcome"
+        }
+        if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("voice_settings", false)) {
+            tab = "account"
+            page = "access"
+        }
+        if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("open_routines", false)) {
             tab = "account"
             page = "routines"
         }
@@ -125,6 +133,11 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         main.post(observe)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (page == "access" && cloud.ready) render()
     }
 
     override fun onStop() {
@@ -163,7 +176,9 @@ class MainActivity : Activity() {
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
-        if (page.isNotEmpty()) showPage("")
+        if (firstRun && page == "sync_access") showPage("access")
+        else if (firstRun) finishAccessGuide()
+        else if (page.isNotEmpty()) showPage("")
         else if (conversation != null && tab == "assistant") {
             clearConversation()
             render()
@@ -195,7 +210,7 @@ class MainActivity : Activity() {
             insets
         }
         if (chat != null) root.addView(chatHeader(chat), -1, -2)
-        else if (cloud.ready) {
+        else if (cloud.ready && !firstRun) {
             root.addView(brandHeader(), -1, -2)
             root.addView(navigation(), LinearLayout.LayoutParams(-1, -2).apply {
                 marginStart = dp(16)
@@ -807,7 +822,7 @@ class MainActivity : Activity() {
     }
 
     private fun accountScreen() {
-        if (page.isNotEmpty()) {
+        if (page.isNotEmpty() && !firstRun) {
             panel.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(iconButton(Icon.BACK, "Retour au compte") { showPage("") }, dp(48), dp(48))
@@ -823,12 +838,16 @@ class MainActivity : Activity() {
             "documents" -> documentsScreen()
             "script" -> scriptScreen()
             "local_ai" -> localAiScreen()
+            "access_welcome" -> accessWelcome()
+            "access" -> accessCenter()
+            "sync_access" -> syncAccess()
             else -> accountHome()
         }
     }
 
     private fun accountHome() {
         label("Compte", large = true)
+        rowButton("Autorisations OMNIAI", Icon.SETTINGS) { showPage("access") }
         rowButton("IA locale", Icon.SPARK) { openLocalAi() }
         val current = cloud.email
         if (current == null) authForm() else {
@@ -866,24 +885,7 @@ class MainActivity : Activity() {
         observedSettings = prefs
         val account = owner
         label("Préférences", strong = true)
-        if (account != GUEST) {
-            toggle("Synchroniser les conversations", cloud.syncAllowed(account, true)) { enabled ->
-                if (enabled) confirm("Synchroniser les conversations de ce compte avec Supabase ?",
-                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = true, allowed = true) }
-                else cloud.setSyncAllowed(account, chat = true, allowed = false)
-            }
-            toggle("Synchroniser les autres données", cloud.syncAllowed(account, false)) { enabled ->
-                if (enabled) confirm("Synchroniser souvenirs, préférences, routines, rappels, fiches de documents et historique des actions avec Supabase ?",
-                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = false, allowed = true) }
-                else cloud.setSyncAllowed(account, chat = false, allowed = false)
-            }
-        }
-        if (account != GUEST) toggle("Réponses via Supabase si le modèle local est absent", allowCloudReplies()) { enabled ->
-            val apply = { localConfig.edit().putBoolean("cloud_reply_$account", enabled).apply() }
-            if (enabled) confirm("Autoriser l’envoi des demandes et des extraits de contexte nécessaires au serveur de l’assistant ?",
-                onCancel = { render() }, action = apply)
-            else apply()
-        }
+        rowButton("Synchronisation et réponses en ligne", Icon.WIFI) { showPage("sync_access") }
         toggle("Utiliser la mémoire de l’assistant", prefs.memory) {
             cloud.saveSettings(account, cloud.settings(account).copy(memory = it))
         }
@@ -1001,26 +1003,13 @@ class MainActivity : Activity() {
         button(if (hasAssistantRole()) "Assistant Android par défaut · OMNIAI"
             else "Définir OMNIAI comme assistant par défaut", primary = true) { requestAssistantRole() }
         button("Tester l’assistant vocal") { startActivity(Intent(this, VoiceToolActivity::class.java)) }
-        if (!hasMicrophone(this)) button("Autoriser le micro") {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_PERMISSION_REQUEST)
+        rowButton("Autorisations OMNIAI", Icon.SETTINGS) {
+            tab = "account"
+            showPage("access")
         }
-        if (Build.VERSION.SDK_INT >= 33 && !ReminderNotificationJob.canNotify(this)) {
-            button("Autoriser les notifications de rappel") {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICE_PERMISSION_REQUEST)
-            }
-        }
-        toggle("Autoriser le contexte d’écran dans l’assistant", isScreenContextEnabled(this)) { enabled ->
-            setScreenContextEnabled(this, enabled)
-        }
-        button("Analyser une image ou un document · OCR local") { startActivity(Intent(this, ScreenImageActivity::class.java)) }
-        button("Résumé des notifications publiques") {
-            dialog("Notifications publiques", NotificationOverview.read(this))
-        }
-        button("Gérer l’accès au résumé des notifications") {
-            confirm("Android autorise ce service à voir les notifications. OMNIAI compte seulement les notifications publiques quand tu demandes le résumé. Le contenu et les comptes ne sont pas enregistrés.") {
-                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    .onFailure { notice("Ce réglage est indisponible.") }
-            }
+        button("Analyser une image ou un document · OCR local") { openDocumentAnalysis() }
+        button("Résumé des notifications OMNIAI") {
+            dialog("Notifications OMNIAI", NotificationOverview.read(this))
         }
         gap()
         label("Réglages rapides", strong = true)
@@ -1039,6 +1028,128 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun finishAccessGuide() {
+        localConfig.edit().putBoolean("access_guide_seen", true).apply()
+        firstRun = false
+        switchTab("assistant")
+    }
+
+    private fun accessWelcome() {
+        panel.addView(OmniaiMark(this), LinearLayout.LayoutParams(dp(64), dp(64)))
+        label("Configurer OMNIAI", large = true)
+        label("Tu peux commencer par écrire. Android te demandera ton accord quand tu choisiras une fonction qui en a besoin.")
+        button("Voir les autorisations", primary = true) { showPage("access") }
+        button("Commencer sans configuration") { finishAccessGuide() }
+    }
+
+    private fun accessCenter() {
+        label("Autorisations OMNIAI", large = true)
+        label("Vérifie les accès et change tes choix à tout moment.")
+        accessRow(Icon.MIC, "Microphone", "Commandes vocales et « Hey OMNIAI »",
+            if (hasMicrophone(this)) "Autorisé" else "Non autorisé") {
+            if (hasMicrophone(this)) openAppAccessSettings() else configureRuntimeAccess(AppAccess.MICROPHONE)
+        }
+        accessRow(Icon.ANDROID, "Assistant par défaut", "Geste ou appui long sur Accueil, selon Android",
+            if (hasAssistantRole()) "Sélectionné" else "Non sélectionné") { requestAssistantRole() }
+        val screenEnabled = isScreenContextEnabled(this)
+        accessRow(Icon.SPARK, "Analyse de l’écran", "Texte visible que l’application partage avec Android",
+            if (screenEnabled) "Activée" else "Désactivée") {
+            if (screenEnabled) {
+                setScreenContextEnabled(this, false)
+                render()
+            } else confirm("Autoriser la lecture du contexte fourni par Android quand l’assistant est ouvert ? L’analyse reste sur cet appareil.") {
+                setScreenContextEnabled(this, true)
+                render()
+            }
+        }
+        accessRow(Icon.FOLDER, "Fichiers", "Analyse des images et documents que tu sélectionnes",
+            "Sélecteur Android") { openDocumentAnalysis() }
+        val reminders = ReminderNotificationJob.canNotify(this)
+        accessRow(Icon.CLOCK, "Rappels", "Notifications des tâches et routines d’OMNIAI",
+            if (reminders) "Autorisées" else "Désactivées") {
+            if (reminders) openAppAccessSettings(notifications = true)
+            else configureRuntimeAccess(AppAccess.REMINDERS)
+        }
+        val synced = cloud.syncAllowed(owner, true) || cloud.syncAllowed(owner, false)
+        accessRow(Icon.WIFI, "Synchronisation", "Choisis les données envoyées à Supabase",
+            if (synced) "Activée" else "Désactivée") { showPage("sync_access") }
+        button("Autorisations dans les paramètres Android") { openAppAccessSettings() }
+        button("À quoi servent les accès techniques ?") {
+            dialog("Accès techniques",
+                "Internet et état du réseau permettent la synchronisation, la recherche et le téléchargement à la demande. " +
+                    "Le démarrage Android rétablit les tâches planifiées. " +
+                    "Les accès audio et Horloge règlent le volume et passent les alarmes à l’application Horloge. " +
+                    "Le sélecteur Android donne accès aux fichiers ou au contact que tu choisis.")
+        }
+        if (firstRun) button("Continuer vers OMNIAI", primary = true) { finishAccessGuide() }
+    }
+
+    private fun openDocumentAnalysis() = startActivity(Intent(this, ScreenImageActivity::class.java))
+
+    private fun syncAccess() {
+        label("Synchronisation", large = true)
+        label("Garde les données sur cet appareil ou choisis ce que tu veux synchroniser avec ton compte.")
+        val account = owner
+        if (account == GUEST) {
+            label("Connecte-toi pour activer la synchronisation.")
+            button("Ouvrir mon compte") {
+                if (firstRun) {
+                    localConfig.edit().putBoolean("access_guide_seen", true).apply()
+                    firstRun = false
+                }
+                showPage("")
+            }
+        }
+        if (account != GUEST) {
+            toggle("Synchroniser les conversations", cloud.syncAllowed(account, true)) { enabled ->
+                if (enabled) confirm("Synchroniser les conversations de ce compte avec Supabase ?",
+                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = true, allowed = true) }
+                else cloud.setSyncAllowed(account, chat = true, allowed = false)
+            }
+            toggle("Synchroniser les autres données", cloud.syncAllowed(account, false)) { enabled ->
+                if (enabled) confirm("Synchroniser souvenirs, préférences, routines, rappels, fiches de documents et historique des actions avec Supabase ?",
+                    onCancel = { render() }) { cloud.setSyncAllowed(account, chat = false, allowed = true) }
+                else cloud.setSyncAllowed(account, chat = false, allowed = false)
+            }
+        }
+        if (account != GUEST) toggle("Réponses via Supabase si le modèle local est absent", allowCloudReplies()) { enabled ->
+            val apply = { localConfig.edit().putBoolean("cloud_reply_$account", enabled).apply() }
+            if (enabled) confirm("Autoriser l’envoi des demandes et des extraits de contexte nécessaires au serveur de l’assistant ?",
+                onCancel = { render() }, action = apply)
+            else apply()
+        }
+        if (firstRun) button("Retour aux autorisations") { showPage("access") }
+    }
+
+    private fun accessRow(icon: Icon, title: String, detail: String, status: String, action: () -> Unit) {
+        val card = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(12), dp(11), dp(12))
+            background = neonPanel(16)
+            addView(Glyph(this@MainActivity, icon, Palette.cyan), dp(22), dp(22))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(7), 0)
+                addView(displayText(title, 16f, Palette.text, medium = true))
+                addView(displayText(detail, 13f))
+                addView(displayText(status, 12f, Palette.cyan))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "Configurer"
+                contentDescription = "Configurer $title"
+                isAllCaps = false
+                textSize = 13f
+                minHeight = dp(48)
+                minimumWidth = dp(48)
+                setTextColor(Palette.text)
+                backgroundTintList = null
+                background = rounded(Palette.surface, 14, Palette.outline)
+                setOnClickListener { action() }
+            }, -2, -2)
+        }
+        panel.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
+
     private fun hasAssistantRole(): Boolean =
         if (Build.VERSION.SDK_INT >= 29) getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
         else android.service.voice.VoiceInteractionService.isActiveService(this,
@@ -1054,17 +1165,16 @@ class MainActivity : Activity() {
                 } catch (_: ActivityNotFoundException) { }
             }
         }
-        try {
+        val assistants = if (Build.VERSION.SDK_INT >= 24) Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+            else Settings.ACTION_VOICE_INPUT_SETTINGS
+        runCatching { startActivity(Intent(assistants)) }.recoverCatching {
             startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            if (Build.VERSION.SDK_INT >= 24) startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-            else notice("Ouvre les réglages d’assistance de l’appareil.")
-        }
+        }.onFailure { notice("Ouvre les paramètres Android, puis Applications par défaut.") }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == MIC_PERMISSION_REQUEST || requestCode == NOTICE_PERMISSION_REQUEST) render()
+        if (AppAccess.entries.any { it.request == requestCode }) render()
     }
 
     internal fun launchAction(action: String, intentAction: String) {
@@ -1266,8 +1376,6 @@ class MainActivity : Activity() {
     private companion object {
         const val VOICE_REQUEST = 20
         const val ASSISTANT_ROLE_REQUEST = 22
-        const val MIC_PERMISSION_REQUEST = 23
-        const val NOTICE_PERMISSION_REQUEST = 24
     }
 }
 
