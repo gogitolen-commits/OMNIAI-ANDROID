@@ -22,14 +22,17 @@ internal object ScriptClient {
         return url
     }
 
-    fun answer(endpoint: URL, message: String, prior: List<LocalRow>, memories: List<LocalRow>, language: String): String {
+    fun answer(endpoint: URL, message: String, prior: List<LocalRow>, memories: List<LocalRow>, language: String,
+               operation: AssistantOperation): String {
         val history = JSONArray(prior.takeLast(12).map {
             JSONObject().put("role", it.data.getString("role")).put("content", it.data.getString("content").take(2000))
         })
         val context = JSONArray(memories.map { it.data.getString("content").take(800) })
         val payload = JSONObject().put("message", message).put("prompt", message)
             .put("history", history).put("memories", context).put("language", language)
-        return readAnswer(exchange(endpoint, payload).text)
+        return readAnswer(exchange(endpoint, payload) { url, method, body ->
+            request(url, method, body, operation = operation)
+        }.text)
     }
 
     fun diagnose(endpoint: URL): String {
@@ -168,13 +171,24 @@ internal object MemoryRecall {
         }
     }
 
+    fun fingerprint(content: String) = recallWords.findAll(normalize(content)).joinToString(" ") { it.value }
+
+    fun duplicate(content: String, memories: List<LocalRow>, excluding: String? = null): Boolean {
+        val key = fingerprint(content)
+        return key.isNotEmpty() && memories.any { it.id != excluding && fingerprint(it.data.optString("content")) == key }
+    }
+
     fun relevant(question: String, memories: List<LocalRow>): List<LocalRow> {
         val wanted = words(question)
         if (wanted.isEmpty()) return emptyList()
-        return memories.mapNotNull { memory ->
-            val overlap = words(memory.data.getString("content")).intersect(wanted).size
-            if (overlap == 0) null else memory to overlap
-        }.sortedWith(compareByDescending<Pair<LocalRow, Int>> { it.second }
+        val candidates = memories.distinctBy { fingerprint(it.data.optString("content")) }
+            .map { it to words(it.data.optString("content")) }
+        val frequency = candidates.flatMap { it.second }.groupingBy { it }.eachCount()
+        return candidates.mapNotNull { (row, terms) ->
+            val matches = wanted.intersect(terms)
+            if (matches.isEmpty()) null else row to (matches.sumOf { 1.0 / (frequency[it] ?: 1) } *
+                (1.0 + matches.size.toDouble() / wanted.size))
+        }.sortedWith(compareByDescending<Pair<LocalRow, Double>> { it.second }
             .thenByDescending { it.first.data.optString("created_at") }).take(4).map { it.first }
     }
 
@@ -182,7 +196,12 @@ internal object MemoryRecall {
         .replace(Regex("\\p{M}+"), "")
 
     private fun words(text: String) = recallWords.findAll(normalize(text)).map { it.value }
-        .filter { it.length >= 3 && it !in commonWords }.toSet()
+        .filter { it.length >= 3 && it !in commonWords }
+        .map { when {
+            it.startsWith("prefer") || it.startsWith("favori") -> "prefer"
+            it.length > 4 && it.endsWith("s") -> it.dropLast(1)
+            else -> it
+        } }.toSet()
 }
 
 internal fun assistantPayload(message: String, history: List<LocalRow>, memories: List<LocalRow>, language: String) =

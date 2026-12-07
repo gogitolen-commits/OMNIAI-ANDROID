@@ -41,7 +41,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     private var remaining = 0
     private var report: ScreenReport? = null
     private var waiting: ((ScreenReport?) -> Unit)? = null
-    private var screenGeneration: LocalGeneration? = null
+    private var screenGeneration: AssistantOperation? = null
     private val refreshLoop = object : Runnable {
         override fun run() {
             if (!shown || !live) return
@@ -69,13 +69,14 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     @Suppress("DEPRECATION")
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        val wasShown = shown
         shown = true
         applyScreenPolicy()
         window?.window?.apply {
             clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
-        if (args?.getBoolean(REFRESH) != true) panel?.post { if (shown) panel?.activate() }
+        if (!wasShown && args?.getBoolean(REFRESH) != true) panel?.post { if (shown) panel?.activate() }
     }
 
     override fun onHide() {
@@ -252,7 +253,10 @@ class VoiceToolActivity : Activity() {
         panel = VoicePanel(this, { startActivity(it) }, { finish() }, { askForMicrophone() })
         setContentView(panel)
         panel.post {
-            if (hasMicrophone(this) || savedInstanceState != null) panel.activate()
+            val routine = intent.getStringExtra("routine_id")
+            if (routine != null) {
+                if (savedInstanceState == null) panel.startSavedRoutine(routine)
+            } else if (hasMicrophone(this) || savedInstanceState != null) panel.activate()
             else askForMicrophone()
         }
     }

@@ -71,6 +71,22 @@
             android:name=".ReminderNotificationJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".DailyRoutineReminder" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".NotificationOverview"
+            android:label="Résumé des notifications OMNIAI"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".CloudSyncJob"
             android:exported="true"

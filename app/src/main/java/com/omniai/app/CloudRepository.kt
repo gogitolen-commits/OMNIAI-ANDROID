@@ -37,6 +37,7 @@ internal class CloudRepository(private val context: Context) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val vault by lazy { SessionVault(context) }
+    private val consent = context.getSharedPreferences("sync_consent", Context.MODE_PRIVATE)
     private val revocations = mutableListOf<Session>()
     private val scheduler = context.getSystemService(JobScheduler::class.java)
     @Volatile private var session: Session? = null
@@ -50,6 +51,19 @@ internal class CloudRepository(private val context: Context) {
     val email get() = session?.email
     fun settings(owner: String = this.owner) =
         SettingsData.decode(data.get(owner, CloudTable.PREFERENCES, owner)?.data)
+
+    fun syncAllowed(account: String, chat: Boolean): Boolean =
+        account != GUEST && consent.getBoolean(if (chat) "chat_$account" else "data_$account", false)
+
+    fun setSyncAllowed(account: String, chat: Boolean, allowed: Boolean) {
+        if (account == GUEST || account != owner) return
+        consent.edit().putBoolean(if (chat) "chat_$account" else "data_$account", allowed).apply()
+        if (chat) saveSettings(account, settings(account).copy(chat = allowed))
+        changed(account)
+        if (!allowed && !syncAllowed(account, !chat)) scheduler.cancel(PERIODIC)
+    }
+
+    private fun canSync(account: String, table: CloudTable) = syncAllowed(account, table.isChat)
 
     init {
         worker.execute {
@@ -106,6 +120,7 @@ internal class CloudRepository(private val context: Context) {
                     revocations.remove(active)
                     throw failure
                 }
+                DailyRoutineReminder.cancelFor(context, active.userId)
                 status = "Mode local"
                 schedule()
                 runSync()
@@ -116,12 +131,13 @@ internal class CloudRepository(private val context: Context) {
         }
     }
 
-    fun askAssistant(account: String, prompt: JSONObject, result: (Result<AssistantAnswer>) -> Unit) {
+    fun askAssistant(account: String, prompt: JSONObject, operation: AssistantOperation, result: (Result<AssistantAnswer>) -> Unit) {
         execute(result) {
+            check(!operation.canceled)
             val current = session?.takeIf { it.userId == account && !signingOut }
                 ?: error("Connecte-toi à Supabase pour utiliser le serveur.")
             val active = activeSession(current)
-            api.assistant(active.access, prompt)
+            api.assistant(active.access, prompt, operation)
         }
     }
 
@@ -158,9 +174,10 @@ internal class CloudRepository(private val context: Context) {
                 else {
                     val active = activeSession(current)
                     api.auth("user", token = active.access)
-                    val tables = CloudTable.entries.filter { !it.isChat || settings(active.userId).chat }
+                    val tables = CloudTable.entries.filter { canSync(active.userId, it) }
                     tables.forEach { api.probe(it, active.access, active.userId) }
-                    "Session valide · ${tables.size} tables accessibles avec les droits du compte."
+                    if (tables.isEmpty()) "Session valide · synchronisation désactivée sur cet appareil."
+                    else "Session valide · ${tables.size} tables accessibles avec les droits du compte."
                 }
             "Supabase joignable · email ${if (emailEnabled) "activé" else "désactivé"} · confirmation ${if (confirmation) "requise" else "non requise"}.\n$access"
         }
@@ -183,12 +200,16 @@ internal class CloudRepository(private val context: Context) {
         if (signingOut) return false
         val retryRevocations = revokeEndedSessions()
         val original = session ?: return retryRevocations
+        if (CloudTable.entries.none { canSync(original.userId, it) }) {
+            status = "Synchronisation désactivée sur cet appareil."
+            return retryRevocations
+        }
         val active = activeSession(original)
         status = "Synchronisation en cours…"
         var failed = false
         for (table in CloudTable.entries) {
             if (signingOut) return retryRevocations
-            if (table.isChat && !settings(active.userId).chat) continue
+            if (!canSync(active.userId, table)) continue
             val ok = syncTable(active, table)
             failed = failed || !ok
         }
@@ -200,7 +221,7 @@ internal class CloudRepository(private val context: Context) {
     private fun syncTable(active: Session, table: CloudTable): Boolean {
         var success = true
         for (row in data.pending(active.userId, table)) {
-            if (signingOut || (table.isChat && !settings(active.userId).chat)) return success
+            if (signingOut || !canSync(active.userId, table)) return success
             try {
                 api.push(row, active.access)
                 data.synced(row)
@@ -213,7 +234,7 @@ internal class CloudRepository(private val context: Context) {
         var after: String? = null
         try {
             do {
-                if (signingOut || (table.isChat && !settings(active.userId).chat)) return success
+                if (signingOut || !canSync(active.userId, table)) return success
                 val page = api.rows(table, active.access, active.userId, after)
                 for (index in 0 until page.length()) remote.add(page.getJSONObject(index))
                 if (page.length() == 0 || table == CloudTable.PREFERENCES) break
@@ -225,7 +246,7 @@ internal class CloudRepository(private val context: Context) {
             if (failure.retryable || failure.status == 401) throw failure
             return false
         }
-        if (!table.isChat || settings(active.userId).chat) data.reconcile(active.userId, table, remote)
+        if (canSync(active.userId, table)) data.reconcile(active.userId, table, remote)
         return success
     }
 
@@ -237,7 +258,11 @@ internal class CloudRepository(private val context: Context) {
             store(updated)
             return updated
         } catch (failure: HttpFailure) {
-            if (sessionEnded(failure)) store(null)
+            if (sessionEnded(failure)) {
+                DailyRoutineReminder.cancelFor(context, current.userId)
+                scheduler.cancel(PERIODIC)
+                store(null)
+            }
             throw failure
         }
     }
@@ -290,10 +315,13 @@ internal class CloudRepository(private val context: Context) {
     private fun schedule() {
         val component = ComponentName(context, CloudSyncJob::class.java)
         val scheduled = scheduler.allPendingJobs.map { it.id }.toSet()
+        val enabled = syncAllowed(owner, false) || syncAllowed(owner, true)
+        if (!enabled) scheduler.cancel(PERIODIC)
+        if (!enabled && revocations.isEmpty()) return
         if (SYNC !in scheduled) scheduler.schedule(JobInfo.Builder(SYNC, component)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
-        if (PERIODIC !in scheduled) scheduler.schedule(JobInfo.Builder(PERIODIC, component)
+        if (enabled && PERIODIC !in scheduled) scheduler.schedule(JobInfo.Builder(PERIODIC, component)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(15 * 60_000L).build())
     }
 

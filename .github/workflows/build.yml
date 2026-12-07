@@ -2,7 +2,7 @@ name: Build OMNIAI APK
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'codex/omniai-1.4.0' ]
   push:
     branches: [ main ]
   workflow_dispatch:

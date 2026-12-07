@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.PersistableBundle
+import android.provider.CalendarContract
 import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -33,7 +34,10 @@ internal class VoiceActionRunner(private val context: Context, private val launc
             is VoiceCommand.Volume -> volume(command)
             is VoiceCommand.Alarm -> alarm(command.time)
             is VoiceCommand.Reminder -> reminder(command)
+            is VoiceCommand.CalendarDraft -> calendar(command)
+            is VoiceCommand.Routine -> "Ouvre la routine dans la fenêtre de l’assistant."
             is VoiceCommand.Draft -> draft(command)
+            VoiceCommand.Notifications -> NotificationOverview.read(context)
             VoiceCommand.Help -> examples
             VoiceCommand.Stop -> "Arrêté."
         }
@@ -50,9 +54,13 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(intent, 0).filter { it.activityInfo.enabled }
         val query = VoiceCommands.normalize(name)
-        val exact = apps.filter { VoiceCommands.normalize(it.loadLabel(pm).toString()) == query }
+        val exact = apps.filter {
+            VoiceCommands.normalize(it.loadLabel(pm).toString()) == query ||
+                VoiceCommands.normalize(it.activityInfo.packageName) == query
+        }
         val matches = (if (exact.isNotEmpty()) exact else apps.filter {
-            query.length > 2 && VoiceCommands.normalize(it.loadLabel(pm).toString()).startsWith(query)
+            val label = VoiceCommands.normalize(it.loadLabel(pm).toString())
+            query.length > 2 && (label.startsWith(query) || " $label ".contains(" $query "))
         }).distinctBy { it.activityInfo.packageName }
         if (matches.isEmpty()) return "Je n’ai pas trouvé cette application."
         if (matches.size > 1) {
@@ -70,14 +78,38 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         val settings = when (section) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "volume" -> Settings.ACTION_SOUND_SETTINGS
             "display" -> Settings.ACTION_DISPLAY_SETTINGS
             "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "calendar" -> return openCalendar()
             else -> Settings.ACTION_SETTINGS
         }
         launch(Intent(settings))
         record(section)
         return "J’ouvre le réglage Android."
+    }
+
+    private fun openCalendar(): String {
+        val time = android.content.ContentUris.withAppendedId(
+            CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build(), System.currentTimeMillis())
+        launch(Intent(Intent.ACTION_VIEW, time))
+        return "J’ouvre le calendrier."
+    }
+
+    private fun calendar(command: VoiceCommand.CalendarDraft): String {
+        val date = Calendar.getInstance()
+        val now = date.timeInMillis
+        date.set(Calendar.HOUR_OF_DAY, command.time.hour)
+        date.set(Calendar.MINUTE, command.time.minute)
+        date.set(Calendar.SECOND, 0)
+        date.set(Calendar.MILLISECOND, 0)
+        if (command.time.tomorrow || date.timeInMillis <= now) date.add(Calendar.DAY_OF_YEAR, 1)
+        launch(Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, command.title)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, date.timeInMillis)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, date.timeInMillis + 30 * 60_000L))
+        return "Vérifie le rendez-vous dans le calendrier avant de l’enregistrer."
     }
 
     private fun volume(command: VoiceCommand.Volume): String {
@@ -117,14 +149,18 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         date.set(Calendar.MINUTE, command.time.minute)
         date.set(Calendar.SECOND, 0)
         date.set(Calendar.MILLISECOND, 0)
-        if (command.time.tomorrow || date.timeInMillis <= now) date.add(Calendar.DAY_OF_YEAR, 1)
+        if (command.delayMinutes != null) date.timeInMillis = now + command.delayMinutes * 60_000L
+        else if (command.time.tomorrow || date.timeInMillis <= now) date.add(Calendar.DAY_OF_YEAR, 1)
         val data = rowData().put("title", command.title).put("due_at", timestamp(date.time)).put("completed", false)
         val id = data.getString("id")
         cloud.data.change(owner, CloudTable.REMINDERS, id, data)
         cloud.changed(owner)
         record("reminder")
         val scheduled = ReminderNotificationJob.schedule(context, owner, id, date.timeInMillis)
-        return if (scheduled) "Rappel enregistré à " + spokenTime(command.time) + "."
+        return if (scheduled) {
+            val time = VoiceTime(date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), false)
+            "Rappel enregistré à " + spokenTime(time) + "."
+        }
             else "Rappel enregistré. Les notifications OMNIAI sont indisponibles."
     }
 
@@ -197,8 +233,13 @@ internal class ReminderNotificationJob : JobService() {
                 putString("owner", owner)
                 putString("reminder", id)
             }
-            val activeIds = scheduler.allPendingJobs.map { it.id }.toSet()
-            val jobId = generateSequence(FIRST_JOB) { it + 1 }.first { it !in activeIds }
+            val pending = scheduler.allPendingJobs
+            val previous = pending.firstOrNull {
+                it.service.className == ReminderNotificationJob::class.java.name &&
+                    it.extras.getString("owner") == owner && it.extras.getString("reminder") == id
+            }
+            val activeIds = pending.map { it.id }.toSet()
+            val jobId = previous?.id ?: generateSequence(FIRST_JOB) { it + 1 }.first { it !in activeIds }
             val job = JobInfo.Builder(jobId, ComponentName(context, ReminderNotificationJob::class.java))
                 .setExtras(extras).setPersisted(true)
                 .setMinimumLatency((due - System.currentTimeMillis()).coerceAtLeast(0))

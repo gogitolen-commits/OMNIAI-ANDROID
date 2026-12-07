@@ -76,6 +76,7 @@ internal fun looksLikeAndroidRequest(utterance: String): Boolean {
 
 internal fun isScreenRequest(normalized: String): Boolean {
     if (normalized.startsWith("que vois") || normalized.startsWith("qu est ce que tu vois")) return true
+    if (Regex("^explique (?:cette|l) erreur\\b").containsMatchIn(normalized)) return true
     if (Regex("\\b(sur|dans|de) (cet|cette|mon|l) (ecran|page affichee|page)\\b").containsMatchIn(normalized)) return true
     if (normalized.startsWith("ou ") || normalized.startsWith("comment ")) {
         return Regex("\\b(bouton|ecran|cette page|sur la page)\\b").containsMatchIn(normalized)

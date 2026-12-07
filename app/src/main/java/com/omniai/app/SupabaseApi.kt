@@ -25,11 +25,14 @@ internal fun request(
     url: URL,
     method: String = "GET",
     body: JSONObject? = null,
-    headers: Map<String, String> = emptyMap()
+    headers: Map<String, String> = emptyMap(),
+    operation: AssistantOperation? = null
 ): HttpResponse {
     require(url.protocol == "https")
     val connection = url.openConnection() as HttpURLConnection
     try {
+        operation?.attachConnection(connection)
+        check(operation?.canceled != true)
         connection.instanceFollowRedirects = false
         connection.requestMethod = method
         connection.connectTimeout = 12_000
@@ -54,6 +57,7 @@ internal fun request(
             val buffer = CharArray(8192)
             var count = reader.read(buffer)
             while (count >= 0) {
+                check(operation?.canceled != true)
                 check(result.length + count <= 8_000_000) { "Réponse trop volumineuse." }
                 result.append(buffer, 0, count)
                 count = reader.read(buffer)
@@ -62,6 +66,7 @@ internal fun request(
         }.orEmpty()
         return HttpResponse(status, text, connection.getHeaderField("Location"))
     } finally {
+        operation?.detachConnection()
         connection.disconnect()
     }
 }
@@ -72,8 +77,8 @@ internal class SupabaseApi {
         return if (response.isBlank()) JSONObject() else JSONObject(response)
     }
 
-    fun assistant(token: String, prompt: JSONObject): AssistantAnswer =
-        AssistantAnswer.decode(JSONObject(call("/functions/v1/omniai-assistant", "POST", prompt, token)))
+    fun assistant(token: String, prompt: JSONObject, operation: AssistantOperation): AssistantAnswer =
+        AssistantAnswer.decode(JSONObject(call("/functions/v1/omniai-assistant", "POST", prompt, token, operation = operation)))
 
     fun rows(table: CloudTable, token: String, owner: String, after: String?): JSONArray {
         val order = if (table == CloudTable.PREFERENCES) "" else "&order=id.asc"
@@ -117,12 +122,13 @@ internal class SupabaseApi {
         method: String = "GET",
         body: JSONObject? = null,
         token: String? = null,
-        prefer: String? = null
+        prefer: String? = null,
+        operation: AssistantOperation? = null
     ): String {
         val headers = mutableMapOf("apikey" to PUBLISHABLE_KEY)
         if (token != null) headers["Authorization"] = "Bearer $token"
         if (prefer != null) headers["Prefer"] = prefer
-        val result = request(URL(BASE + path), method, body, headers)
+        val result = request(URL(BASE + path), method, body, headers, operation)
         if (result.status !in 200..299) {
             val error = runCatching { JSONObject(result.text) }.getOrNull()
             throw HttpFailure(result.status, error?.optString("error_code")?.ifEmpty {
