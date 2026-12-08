@@ -237,7 +237,8 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun askAboutScreen(question: String, reply: (String) -> Unit): Boolean {
         val query = VoiceCommands.normalize(question)
-        val visual = query.startsWith("regarde cet ecran") || query.startsWith("analyse visuellement")
+        val visionReady = (sessionContext.applicationContext as OmniaiApplication).localAi.visionReady
+        val visual = isVisualScreenRequest(query, visionReady)
         val followUp = screenImage != null && Regex("\\b(image|capture|bouton|ecran)\\b").containsMatchIn(query)
         if (!visual && !followUp && !isScreenRequest(query)) return false
         pendingVision?.let { finishVisionRequest(it) }
