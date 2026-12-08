@@ -726,12 +726,12 @@ internal class VoicePanel(
 
     private fun searchPublicKnowledge(topic: String, id: Int) {
         phase.text = "RECHERCHE INTERNET"
-        status.text = "Consultation de Wikipédia en français…"
+        status.text = "Consultation du fournisseur adapté à ta demande…"
         localGeneration = PublicWebSearch.lookup(topic) { result ->
             if (!active || generation != id || isDeviceLocked(context)) return@lookup
             localGeneration = null
             val sources = result.getOrElse {
-                speak("La recherche en ligne est indisponible. Vérifie ta connexion et réessaie.")
+                speak(it.message?.takeIf { message -> message.startsWith("Lieu ambigu") || message.startsWith("Indique un pays") } ?: "La recherche en ligne est indisponible. Vérifie ta connexion et réessaie.")
                 return@lookup
             }
             if (sources.isEmpty()) {
@@ -739,10 +739,10 @@ internal class VoicePanel(
                 return@lookup
             }
             val first = sources.first()
-            val answer = "D’après Wikipédia, article « ${first.title} » : ${first.excerpt}"
+            val answer = "D’après ${first.provider}, ${first.title} : ${first.excerpt}"
             speak(answer)
-            webSources.text = sources.joinToString("\n\n", prefix = "Sources Wikipédia · CC BY-SA\n") {
-                it.title + "\n" + it.url
+            webSources.text = sources.joinToString("\n\n", prefix = "Sources consultées\n") {
+                it.provider + " · " + it.title + "\n" + it.url
             }
             android.text.util.Linkify.addLinks(webSources, android.text.util.Linkify.WEB_URLS)
             webSources.visibility = VISIBLE
