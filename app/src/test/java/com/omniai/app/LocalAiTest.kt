@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAiTest {
+    @Test fun inferenceAdaptsToCoresHeatAndRequestedDetail() {
+        assertEquals(4, inferenceThreads(8, false, 0))
+        assertEquals(2, inferenceThreads(8, true, 0))
+        assertEquals(2, inferenceThreads(8, false, 3))
+        assertEquals(1, inferenceThreads(1, false, 0))
+        assertEquals(256, voiceTokenBudget("Explique étape par étape"))
+        assertEquals(80, voiceTokenBudget("Résume rapidement"))
+        assertEquals(144, voiceTokenBudget("Pourquoi le ciel est bleu ?"))
+    }
+
     @Test fun adaptiveModelRoutingPrefersLightForSimpleRequests() {
         val advanced = LocalModelProfile.ADVANCED
         val light = LocalModelProfile.LIGHT
