@@ -285,7 +285,7 @@ internal class VoicePanel(
                 imagePreview.visibility = VISIBLE
             }
             status.text = if (app.localAi.visionReady) "Image jointe. Choisis Décrire, Lire le texte ou pose ta question."
-                else "Image jointe. Lire le texte fonctionne sans modèle. Pour la décrire, installe la vision locale depuis le chat."
+                else "Image jointe. Lire le texte fonctionne sans modèle. Pour la décrire, installe la vision locale dans Réglages et modèles IA."
         } else {
             phase.text = "PRÊT"
             status.text = "Image retirée. Tu peux poser une autre question."
@@ -548,7 +548,7 @@ internal class VoicePanel(
                 return
             }
             if (!app.localAi.visionReady) {
-                speak("La vision locale n’est pas installée. Active-la depuis le chat.")
+                speak("La vision locale n’est pas installée. Active-la dans Réglages et modèles IA.")
                 return
             }
             val file = visualFile ?: return
@@ -579,6 +579,9 @@ internal class VoicePanel(
         if (screen == true) return
         val commands = early
         if (commands != null) runCommands(commands, id)
+        else if (fastVoiceReply(phrase) != null) {
+            speak(fastVoiceReply(phrase)!!)
+        }
         else if (app.localAi.ready) interpretNaturally(phrase, id)
         else {
             val simple = localAssistantReply(phrase, emptyList(), "fr")
@@ -655,8 +658,8 @@ internal class VoicePanel(
             answerNaturally(phrase, id)
             return
         }
-        localGeneration = app.localAi.generate(modelActionPrompt(phrase), 84) { generated ->
-            if (!active || generation != id || isDeviceLocked(context)) return@generate
+        localGeneration = app.localAi.generateFast(modelActionPrompt(phrase), 84) { generated ->
+            if (!active || generation != id || isDeviceLocked(context)) return@generateFast
             localGeneration = null
             val action = generated.getOrNull()?.let(::decodeModelAction)?.takeIf {
                 it !is VoiceCommand.Draft || matchesSpokenDraft(phrase, it)
@@ -684,7 +687,7 @@ internal class VoicePanel(
         localGeneration = app.localAi.generate(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), 112) { result ->
             if (!active || generation != id || isDeviceLocked(context)) return@generate
             localGeneration = null
-            val reply = result.getOrElse { "Le modèle n’a pas pu répondre. Tu peux réessayer." }
+            val reply = result.getOrElse { it.message ?: "Le modèle n’a pas pu répondre. Tu peux réessayer." }
             if (result.isSuccess) {
                 voiceTurns.addLast(LocalAiTurn("user", phrase))
                 voiceTurns.addLast(LocalAiTurn("assistant", reply))
