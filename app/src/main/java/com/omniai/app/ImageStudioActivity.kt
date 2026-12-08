@@ -89,6 +89,57 @@ internal fun parseArtScene(raw: String): ArtScene {
     return ArtScene(bg, shapes)
 }
 
+internal enum class StudioEngine(val label: String) {
+    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA")
+}
+
+internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): ArtScene {
+    val colors = when (palette) {
+        ArtPalette.COSMIC -> listOf("#101020", "#45349A", "#65DBEB", "#B9A3FF", "#EEEEFF")
+        ArtPalette.WARM -> listOf("#2C162C", "#B84F65", "#FFB354", "#E97C74", "#FFE5BA")
+        ArtPalette.NATURE -> listOf("#142B26", "#315E4C", "#76A899", "#C1D1AC", "#F4EED6")
+        ArtPalette.MONO -> listOf("#17191D", "#46494D", "#888E96", "#C5CCD3", "#F5F5F5")
+    }
+    val r = java.util.Random(seed)
+    val shapes = mutableListOf<ArtShape>()
+    fun shape(kind: String, x: Int, y: Int, w: Int, h: Int, c: Int) {
+        shapes.add(ArtShape(kind, x, y, w, h, colors[c]))
+    }
+    when (theme) {
+        ArtTheme.SPACE -> {
+            shape("e", 18, 21, 54, 54, 1)
+            shape("e", 24, 26, 42, 42, 2)
+            shape("e", 58, 52, 24, 24, 3)
+            repeat(8) { shape("e", r.nextInt(95), r.nextInt(95), 2 + r.nextInt(3), 2 + r.nextInt(3), 4) }
+        }
+        ArtTheme.LANDSCAPE -> {
+            shape("e", 60, 10, 23, 23, 4)
+            shape("t", 0, 23, 75, 69, 1)
+            shape("t", 38, 36, 62, 57, 2)
+            shape("t", 0, 45, 60, 55, 3)
+            shape("r", 0, 87, 100, 13, 1)
+        }
+        ArtTheme.OCEAN -> {
+            shape("e", 64, 13, 20, 20, 4)
+            shape("r", 0, 52, 100, 48, 1)
+            repeat(6) { i -> shape("e", r.nextInt(21), 55 + i * 6, 80, 7, 2 + i % 2) }
+        }
+        ArtTheme.FLORAL -> {
+            shape("r", 48, 44, 4, 50, 2)
+            shape("e", 22, 59, 29, 12, 2)
+            shape("e", 49, 67, 29, 13, 2)
+            shape("e", 33, 14, 23, 30, 3)
+            shape("e", 45, 14, 23, 30, 3)
+            shape("e", 39, 27, 22, 22, 4)
+        }
+        ArtTheme.GEOMETRY -> repeat(10) { i ->
+            val w = 12 + r.nextInt(28); val h = 12 + r.nextInt(28)
+            shape(listOf("r","e","t")[i % 3], r.nextInt(101 - w), r.nextInt(101 - h), w, h, 1 + i % 4)
+        }
+    }
+    return ArtScene(colors[0], shapes)
+}
+
 private fun renderArt(scene: ArtScene, width: Int, height: Int): Bitmap {
     require(width in 512..1024 && height in 512..1024)
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -120,6 +171,7 @@ class ImageStudioActivity : Activity() {
     private lateinit var generate: Button
     private lateinit var cancel: Button
     private lateinit var save: Button
+    private lateinit var engineChoice: Spinner
     private lateinit var themeChoice: Spinner
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
@@ -158,6 +210,7 @@ class ImageStudioActivity : Activity() {
         label("OMNIAI · Studio images", 25f)
         label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
         button("Retour à l’assistant vocal") { finish() }
+        engineChoice = spinner("Moteur", StudioEngine.values().map { it.label })
         themeChoice = spinner("Thème", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
@@ -203,16 +256,23 @@ class ImageStudioActivity : Activity() {
 
     private fun createArt(variation: Boolean = false) {
         if (!active || operation != null || isDeviceLocked(this)) return
-        if (!ai.canGenerate) {
-            status.text = "Installe Qwen dans Réglages et modèles IA avant de générer."
-            return
-        }
+        val engine = StudioEngine.values()[engineChoice.selectedItemPosition]
         val theme = ArtTheme.values()[themeChoice.selectedItemPosition]
         val palette = ArtPalette.values()[paletteChoice.selectedItemPosition]
         val size = when (formatChoice.selectedItemPosition) {
             1 -> 1024 to 576
             2 -> 576 to 1024
             else -> 768 to 768
+        }
+        if (engine == StudioEngine.TEMPLATES) {
+            val bitmap = renderArt(templateScene(theme, palette, System.nanoTime()), size.first, size.second)
+            showImage(bitmap, "Composition rapide · " + theme.label)
+            status.text = if (storeCurrent()) "Composition sans IA enregistrée." else "Composition créée ; bibliothèque indisponible."
+            return
+        }
+        if (!ai.canGenerate) {
+            status.text = "Installe Qwen dans Réglages et modèles IA ou sélectionne Composition rapide."
+            return
         }
         val token = ++generation
         generate.isEnabled = false
