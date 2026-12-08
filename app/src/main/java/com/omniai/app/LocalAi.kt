@@ -89,6 +89,8 @@ internal class LocalAi(context: Context) {
 
     @Volatile var lastInferenceProfile: LocalModelProfile? = null
         private set
+    @Volatile var lastInferenceMillis: Long? = null
+        private set
 
     val supported get() = Build.VERSION.SDK_INT >= 28 && runtime.isFile
     fun installed(p: LocalModelProfile) = supported && model(p).length() == p.modelBytes
@@ -183,6 +185,7 @@ internal class LocalAi(context: Context) {
                             if (image != null) visionInstalled(it) else installed(it)
                         } ?: error("Aucun modèle installé ne dispose d’assez de mémoire. Vérifie les modèles IA dans Réglages.")
                         lastInferenceProfile = chosen
+                        lastInferenceMillis = null
                         complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen)
                     }
                 }
@@ -290,8 +293,10 @@ internal class LocalAi(context: Context) {
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
             promptFile.writeText(prompt, Charsets.UTF_8)
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, if (power.isPowerSaveMode) 2 else 3)
+            val thermal = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
+            val threads = inferenceThreads(Runtime.getRuntime().availableProcessors(), power.isPowerSaveMode, thermal)
             val contextSize = inferContextSize(prompt.length)
+            val startedAt = android.os.SystemClock.elapsedRealtime()
             check(!request.canceled)
             val command = if (image == null) {
                 listOf(runtime.absolutePath, "-f", promptFile.absolutePath, "-c", contextSize,
@@ -331,6 +336,7 @@ internal class LocalAi(context: Context) {
                 val result = process.waitFor()
                 check(!timeout.get()) { "Le modèle local prend trop de temps. Réessaie avec une demande plus courte." }
                 check(result == 0) { "Le modèle local a échoué. Vérifie que ton téléphone a assez de mémoire disponible." }
+                lastInferenceMillis = android.os.SystemClock.elapsedRealtime() - startedAt
                 val content = if (image == null) output else visibleVisionAnswer(output)
                 return content.substringBefore("[end of text]").substringBefore("<|im_end|>")
                     .substringBefore("<|im_start|>").trim()
@@ -414,6 +420,16 @@ internal class AssistantOperation {
     private fun stopProcess(running: Process?) {
         if (Build.VERSION.SDK_INT >= 26) running?.destroyForcibly() else running?.destroy()
     }
+}
+
+// Conservative initial tuning: more worker threads on capable devices, fewer when hot.
+internal fun inferenceThreads(cores: Int, powerSave: Boolean, thermalStatus: Int): Int {
+    val limit = when {
+        thermalStatus >= 3 || powerSave -> 2
+        thermalStatus >= 2 -> 3
+        else -> 4
+    }
+    return cores.coerceIn(1, limit)
 }
 
 internal fun inferContextSize(promptCharacters: Int) = when {
