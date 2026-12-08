@@ -40,7 +40,8 @@ internal class VoicePanel(
     private val immersive: Boolean = false,
     private val cancelScreen: (() -> Unit)? = null,
     private val voiceHome: Boolean = false,
-    private val openSettings: (() -> Unit)? = null
+    private val openSettings: (() -> Unit)? = null,
+    private val liveCapture: (() -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
@@ -155,6 +156,12 @@ internal class VoicePanel(
                 }
                 addView(options, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
+            liveCapture?.let { start ->
+                addView(button("Vision Live · démarrer / arrêter", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    start()
+                }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+            }
             val editor = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(input, LinearLayout.LayoutParams(0, -2, 1f))
@@ -180,7 +187,10 @@ internal class VoicePanel(
                 gallery?.let { control(Icon.PHOTO, "Image") { pauseForMedia(); it() } }
                 control(Icon.MIC, "Micro") { toggleMicrophone() }
                 control(Icon.SCREEN, "Écran") {
-                    if (screenQuestion != null) execute("regarde cet écran")
+                    if (voiceHome && liveCapture != null && !LiveScreenState.running) {
+                        pauseForMedia()
+                        liveCapture.invoke()
+                    } else if (screenQuestion != null || LiveScreenState.running) execute("regarde cet écran")
                     else status.text = "Pour parler de l’écran d’une autre application, ouvre OMNIAI avec le geste Assistant depuis cette application."
                 }
                 control(Icon.STOP, "Arrêter") { stopAndClose() }
@@ -532,7 +542,24 @@ internal class VoicePanel(
             stopAndClose()
             return
         }
-        if (isScreenRequest(VoiceCommands.normalize(phrase)) && screenQuestion == null && visualFile == null) {
+        val normalized = VoiceCommands.normalize(phrase)
+        if (visualFile == null && LiveScreenState.running && isScreenRequest(normalized)) {
+            val current = LiveScreenState.current()
+            if (current == null) {
+                speak("Aucun texte récent accessible. Vérifie que l’application partagée est visible et n’affiche pas de contenu privé.")
+            } else if (normalized.startsWith("lis ") || normalized.startsWith("que vois") || normalized.startsWith("regarde ")) {
+                speak("Texte détecté sur l’écran : " + current)
+            } else if (app.localAi.canGenerate) {
+                status.text = "Interprétation locale du texte en direct…"
+                localGeneration = app.localAi.generateFast(screenAnalysisPrompt(phrase, "Écran partagé", current), 112) { result ->
+                    if (!active || id != generation || isDeviceLocked(context) || !LiveScreenState.running) return@generateFast
+                    localGeneration = null
+                    speak(result.getOrElse { "Je peux lire le texte visible, mais l’analyse IA est indisponible." })
+                }
+            } else speak("Texte détecté sur l’écran : " + current)
+            return
+        }
+        if (isScreenRequest(normalized) && screenQuestion == null && visualFile == null) {
             speak("Ouvre l’assistant depuis l’application à analyser avec le geste Android.")
             return
         }
