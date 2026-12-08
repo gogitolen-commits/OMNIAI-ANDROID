@@ -124,6 +124,7 @@ class LiveVisionService : Service() {
             if (stopping) return
             if (isDeviceLocked(this@LiveVisionService) ||
                 !getSystemService(NotificationManager::class.java).areNotificationsEnabled() ||
+                getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
                 SystemClock.elapsedRealtime() - startedAt >= 120_000L) {
                 finishCapture()
             } else main.postDelayed(this, 500)
@@ -157,7 +158,7 @@ class LiveVisionService : Service() {
         }
         @Suppress("DEPRECATION")
         val consent = intent?.getParcelableExtra<Intent>("consent")
-        if (consent == null || intent.getIntExtra("result", Activity.RESULT_CANCELED) != Activity.RESULT_OK) {
+        if (consent == null || intent?.getIntExtra("result", Activity.RESULT_CANCELED) != Activity.RESULT_OK) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -192,6 +193,7 @@ class LiveVisionService : Service() {
     private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Vision Live · partage d’écran", NotificationManager.IMPORTANCE_LOW))
+        check(manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE) { "Notification désactivée" }
         val stop = PendingIntent.getService(this, 1, Intent(this, LiveVisionService::class.java).setAction(STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 2, Intent(this, VoiceToolActivity::class.java).putExtra("voice_home", true),
