@@ -176,6 +176,7 @@ class ImageStudioActivity : Activity() {
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
     private var active = false
+    private var segmenting = false
     private var currentId: String? = null
     private var currentTitle = "Illustration"
     private val collection get() = File(filesDir, "image-studio").apply { mkdirs() }
@@ -228,10 +229,11 @@ class ImageStudioActivity : Activity() {
         }
         column.addView(preview, -1, -2)
         button("Modifier : rotation, miroir, couleurs") { editImage() }
+        button("Détourage IA · arrière-plan de portrait") { cutoutPortrait() }
         button("Ajouter aux favoris / retirer") { toggleFavorite() }
         button("Partager l’image") { shareArt() }
         save = button("Exporter PNG ou JPG") {
-            if (image != null && operation == null) AlertDialog.Builder(this)
+            if (image != null && operation == null && !segmenting) AlertDialog.Builder(this)
                 .setTitle("Format d’export").setItems(arrayOf("PNG", "JPG")) { _, index ->
                     exportJpeg = index == 1
                     exportArt()
@@ -243,7 +245,7 @@ class ImageStudioActivity : Activity() {
     override fun onResume() { super.onResume(); active = true }
     override fun onPause() {
         active = false
-        if (operation != null) stopGeneration("Génération interrompue.")
+        if (operation != null || segmenting) stopGeneration("Traitement interrompu.")
         super.onPause()
     }
     override fun onDestroy() {
@@ -255,7 +257,7 @@ class ImageStudioActivity : Activity() {
     }
 
     private fun createArt(variation: Boolean = false) {
-        if (!active || operation != null || isDeviceLocked(this)) return
+        if (!active || operation != null || segmenting || isDeviceLocked(this)) return
         val engine = StudioEngine.values()[engineChoice.selectedItemPosition]
         val theme = ArtTheme.values()[themeChoice.selectedItemPosition]
         val palette = ArtPalette.values()[paletteChoice.selectedItemPosition]
@@ -298,6 +300,7 @@ class ImageStudioActivity : Activity() {
 
     private fun stopGeneration(message: String) {
         generation++
+        segmenting = false
         operation?.cancel()
         operation = null
         status.text = message
@@ -330,7 +333,7 @@ class ImageStudioActivity : Activity() {
     }
 
     private fun showLibrary() {
-        if (operation != null) return
+        if (operation != null || segmenting) return
         val files = collection.listFiles().orEmpty().filter {
             it.isFile && it.extension == "png" && Regex("[a-f0-9-]{36}").matches(it.nameWithoutExtension)
         }.sortedWith(compareByDescending<File> { favoritePrefs.getBoolean("favorite_" + it.nameWithoutExtension, false) }.thenByDescending { it.lastModified() })
@@ -363,7 +366,7 @@ class ImageStudioActivity : Activity() {
     }
 
     private fun toggleFavorite() {
-        if (operation != null || image == null) return
+        if (operation != null || segmenting || image == null) return
         if (currentId == null && !storeCurrent()) { status.text = "Bibliothèque pleine ou stockage indisponible."; return }
         val id = currentId ?: return
         val next = !favoritePrefs.getBoolean("favorite_$id", false)
@@ -372,15 +375,51 @@ class ImageStudioActivity : Activity() {
     }
 
     private fun pickImage() {
-        if (operation != null) return
+        if (operation != null || segmenting) return
         runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
         }, 82) }.onFailure { status.text = "Sélecteur d’images indisponible." }
     }
 
+    private fun cutoutPortrait() {
+        val source = image ?: run { status.text = "Importe d’abord un portrait."; return }
+        if (operation != null || segmenting) return
+        AlertDialog.Builder(this).setTitle("Arrière-plan de portrait")
+            .setMessage("L’image reste sur cet appareil. Le détourage peut être imparfait ; vérifie le résultat.")
+            .setPositiveButton("Choisir le fond") { _, _ ->
+                AlertDialog.Builder(this).setItems(arrayOf("Transparent (PNG)", "Blanc", "Bleu nuit", "Vert doux")) { _, index ->
+                    val background = when (index) {
+                        0 -> null
+                        1 -> Color.WHITE
+                        2 -> Color.rgb(16, 24, 48)
+                        else -> Color.rgb(192, 214, 199)
+                    }
+                    val token = ++generation
+                    segmenting = true
+                    generate.isEnabled = false
+                    cancel.isEnabled = true
+                    save.isEnabled = false
+                    status.text = "Détourage IA local en cours…"
+                    PortraitCutout.process(source, background) { result ->
+                        if (!active || token != generation || isFinishing || isDestroyed) return@process
+                        segmenting = false
+                        generate.isEnabled = true
+                        cancel.isEnabled = false
+                        result.onSuccess {
+                            showImage(it, "Détourage · $currentTitle")
+                            status.text = if (storeCurrent()) "Détourage enregistré ; original conservé." else "Détourage créé ; bibliothèque indisponible."
+                        }.onFailure {
+                            status.text = "Détourage impossible. Essaie un portrait net avec une personne visible."
+                        }
+                        save.isEnabled = image != null
+                    }
+                }.show()
+            }.setNegativeButton("Annuler", null).show()
+    }
+
     private fun editImage() {
         val source = image ?: return
-        if (operation != null) return
+        if (operation != null || segmenting) return
         AlertDialog.Builder(this).setTitle("Retouches locales")
             .setItems(arrayOf("Rotation 90°", "Miroir horizontal", "Noir et blanc", "Couleurs plus douces")) { _, index ->
                 val result = runCatching {
@@ -404,7 +443,7 @@ class ImageStudioActivity : Activity() {
 
     private fun shareArt() {
         val bitmap = image ?: return
-        if (operation != null) return
+        if (operation != null || segmenting) return
         runCatching {
             val directory = File(cacheDir, "studio-share").apply { mkdirs() }
             val file = File(directory, "omniai-${UUID.randomUUID()}.png")
