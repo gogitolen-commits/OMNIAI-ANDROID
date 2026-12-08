@@ -1,0 +1,40 @@
+name: Publier le site OMNIAI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/index.html'
+      - '.github/workflows/site-pages.yml'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: omniai-site-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configurer Pages
+        uses: actions/configure-pages@v5
+      - name: Préparer le site
+        run: |
+          mkdir -p _site
+          cp docs/index.html _site/index.html
+          touch _site/.nojekyll
+      - name: Publier les fichiers
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - name: Déployer
+        id: deployment
+        uses: actions/deploy-pages@v4
