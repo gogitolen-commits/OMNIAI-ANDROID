@@ -663,9 +663,11 @@ internal class VoicePanel(
 
     private fun prepareSpeech() {
         if (speech == null) {
-            speech = TextToSpeech(context) { result ->
+            // Ignore callbacks from a voice engine destroyed during a pause or close.
+            var created: TextToSpeech? = null
+            created = TextToSpeech(context) { result ->
                 handler.post {
-                    if (active && speech != null) {
+                    if (active && created != null && speech === created) {
                         speechReady = result == TextToSpeech.SUCCESS
                         speechUnavailable = !speechReady
                         if (speechReady) {
@@ -673,11 +675,13 @@ internal class VoicePanel(
                             playPendingSpeech()
                         } else if (pendingSpeech != null) {
                             pendingSpeech = null
+                            phase.text = "RÉPONSE ÉCRITE · VOIX INDISPONIBLE"
                             resumeListening(generation)
                         }
                     }
                 }
             }
+            speech = created
         }
     }
 
@@ -694,7 +698,7 @@ internal class VoicePanel(
             voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
         if (!set) {
-            phase.text = "RÉPONSE ÉCRITE"
+            phase.text = "RÉPONSE ÉCRITE · VOIX FRANÇAISE LOCALE ABSENTE"
             return resumeListening(id)
         }
         engine.setSpeechRate(1.0f)
