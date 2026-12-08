@@ -38,7 +38,9 @@ internal class VoicePanel(
     private val camera: (() -> Unit)? = null,
     private val gallery: (() -> Unit)? = null,
     private val immersive: Boolean = false,
-    private val cancelScreen: (() -> Unit)? = null
+    private val cancelScreen: (() -> Unit)? = null,
+    private val voiceHome: Boolean = false,
+    private val openSettings: (() -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
@@ -121,7 +123,18 @@ internal class VoicePanel(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(19), dp(12), dp(19), dp(16))
             background = if (immersive) null else rounded(Palette.background, 32, Palette.outline)
+            openSettings?.let { settings ->
+                addView(button("Réglages et modèles IA", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    settings()
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
             addView(orb, dp(if (immersive) 230 else 145), dp(if (immersive) 230 else 145))
+            if (voiceHome) {
+                orb.contentDescription = "Démarrer ou mettre en pause le microphone"
+                orb.isFocusable = true
+                orb.setOnClickListener { toggleMicrophone() }
+            }
             addView(title, -1, -2)
             addView(phase, -1, -2)
             addView(indicator, -1, -2)
@@ -150,6 +163,13 @@ internal class VoicePanel(
                     if (command.isNotEmpty()) execute(command)
                 }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
             }
+            if (voiceHome) {
+                editor.visibility = GONE
+                addView(button("Écrire une demande", Palette.elevated, Palette.text) {
+                    editor.visibility = if (editor.visibility == VISIBLE) GONE else VISIBLE
+                    if (editor.visibility == VISIBLE) input.requestFocus()
+                }, -1, dp(48))
+            }
             addView(editor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             val controls = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
@@ -158,17 +178,7 @@ internal class VoicePanel(
                 }
                 camera?.let { control(Icon.CAMERA, "Caméra") { pauseForMedia(); it() } }
                 gallery?.let { control(Icon.PHOTO, "Image") { pauseForMedia(); it() } }
-                control(Icon.MIC, "Micro") {
-                    if (speaking || currentRecognizer != null || localGeneration != null) {
-                        pauseForMedia()
-                        active = true
-                        status.text = "Micro en pause. Touche Micro pour reprendre."
-                    } else {
-                        handsFree = true
-                        quietRetries = 0
-                        listen()
-                    }
-                }
+                control(Icon.MIC, "Micro") { toggleMicrophone() }
                 control(Icon.SCREEN, "Écran") {
                     if (screenQuestion != null) execute("regarde cet écran")
                     else status.text = "Pour parler de l’écran d’une autre application, ouvre OMNIAI avec le geste Assistant depuis cette application."
@@ -221,7 +231,7 @@ internal class VoicePanel(
             quietRetries = 0
             listen()
         }
-        else status.text = "Touche Micro pour parler, ou écris une commande."
+        else status.text = if (voiceHome) "Touche l’orbe ou le micro pour parler." else "Touche Micro pour parler, ou écris une commande."
     }
 
     fun screenStatus(message: String, live: Boolean) {
@@ -314,9 +324,26 @@ internal class VoicePanel(
         super.onDetachedFromWindow()
     }
 
+    private fun toggleMicrophone() {
+        if (speaking || currentRecognizer != null || localGeneration != null || wakeUntil > 0) {
+            pauseForMedia()
+            active = true
+            status.text = "Micro en pause. Touche Micro pour reprendre."
+        } else {
+            handsFree = true
+            quietRetries = 0
+            listen()
+        }
+    }
+
     private fun stopAndClose() {
         deactivate()
-        close()
+        if (voiceHome) {
+            attachImage(null)
+            active = true
+            phase.text = "PRÊT"
+            status.text = "Session terminée. Touche le micro pour parler."
+        } else close()
     }
 
     private fun listen(wake: Boolean = false) {
