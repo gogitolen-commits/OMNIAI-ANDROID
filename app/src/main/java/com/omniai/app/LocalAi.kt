@@ -89,6 +89,22 @@ internal class LocalAi(context: Context) {
     fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, 256, image, result)
 
+    // OCR does not require the language model or the vision projector.
+    fun recognizeImageText(image: File, result: (Result<String>) -> Unit): AssistantOperation {
+        val request = AssistantOperation()
+        inference.execute {
+            val answer = runCatching {
+                check(image.isFile) { "L’image n’est plus disponible." }
+                check(!request.canceled)
+                readImageText(image, request).ifBlank {
+                    "Aucun texte n’a pu être reconnu. Essaie une image plus nette."
+                }
+            }
+            main.post { if (!request.canceled) result(answer) }
+        }
+        return request
+    }
+
     private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit): AssistantOperation {
         val request = AssistantOperation()
         inference.execute {
