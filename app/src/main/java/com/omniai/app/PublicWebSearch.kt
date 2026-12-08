@@ -53,7 +53,7 @@ internal fun routePublicQuery(topic: String): PublicQuery {
     val pmc = Regex("^(?:Europe PMC|publications en biologie)(?: sur)? +(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
     if (pmc != null) return PublicQuery(PublicSource.EUROPE_PMC, pmc.groupValues[1].trim())
     val nasa = Regex("^(?:NASA|images NASA|archives NASA|vidéos NASA)(?: sur)? +(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
-    if (nasa != null) return PublicQuery(PublicSource.NASA, nasa.groupValues[1].trim())
+    if (nasa != null) return PublicQuery(PublicSource.NASA, nasa.groupValues[1].trim(), if (norm.startsWith("videos nasa")) "video" else "image")
     val weather = Regex("^(?:la )?(?:météo|meteo|température|temperature|prévisions météo)(?:\\s+(?:actuelle|aujourd'hui))?\\s+(?:à|a|de|pour|au|en)\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
     if (weather != null) return PublicQuery(PublicSource.WEATHER, weather.groupValues[1].trim())
     val science = Regex("^(?:articles scientifiques|publications scientifiques|études scientifiques|etudes scientifiques)(?:\\s+sur)?\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
@@ -206,7 +206,7 @@ internal object PublicWebSearch {
                 require(publicSearchAllowed(query.term))
                 when (query.source) {
                     PublicSource.EUROPE_PMC -> parseEuropePmc(get("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=3&resultType=lite&query=${enc(query.term)}", request))
-                    PublicSource.NASA -> parseNasa(get("https://images-api.nasa.gov/search?media_type=image&page_size=5&q=${enc(query.term)}", request))
+                    PublicSource.NASA -> parseNasa(get("https://images-api.nasa.gov/search?media_type=${if (query.indicator == "video") "video" else "image"}&page_size=5&q=${enc(query.term)}", request))
                     PublicSource.NEWS -> parseUnNews(get("https://news.un.org/feed/subscribe/fr/news/all/rss.xml", request, "application/rss+xml, application/xml"))
                     PublicSource.FOOTBALL -> {
                         val calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Berlin"))
