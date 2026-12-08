@@ -34,6 +34,15 @@ class VoiceCommandTest {
             VoiceCommands.parse("Écris via SMS à Sam que Je suis arrivé"))
     }
 
+    @Test fun imageTextRequestsAreExplicit() {
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Lis le texte visible sur cette image.")))
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Extrais le texte de la photo")))
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Lis ce qui est écrit")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Décris cette image")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Traduis le texte de la photo")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Lis les notifications")))
+    }
+
     @Test fun naturalScreenRequestsUseVisionOnlyWhenAvailable() {
         assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Analyse mon écran"), true))
         assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Décris cet écran"), true))
