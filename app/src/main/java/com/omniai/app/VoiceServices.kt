@@ -407,8 +407,14 @@ class VoiceToolActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         photoOutput = savedInstanceState?.getString("camera_file")?.let { java.io.File(it) }
+        val voiceHome = intent.getBooleanExtra("voice_home", false)
         panel = VoicePanel(this, { startActivity(it) }, { finish() }, { askForMicrophone() },
-            camera = ::takePhoto, gallery = ::choosePhoto, immersive = true)
+            camera = ::takePhoto, gallery = ::choosePhoto, immersive = true,
+            voiceHome = voiceHome, openSettings = {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .putExtra("voice_preferences", true)
+                    .putExtra("return_to_voice", true))
+            })
         setContentView(panel)
         panel.post {
             val routine = intent.getStringExtra("routine_id")
@@ -425,7 +431,7 @@ class VoiceToolActivity : Activity() {
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
                 takePhoto()
-            } else panel.activate(listenNow = hasMicrophone(this) && savedInstanceState == null)
+            } else panel.activate(listenNow = !voiceHome && hasMicrophone(this) && savedInstanceState == null)
         }
     }
 
