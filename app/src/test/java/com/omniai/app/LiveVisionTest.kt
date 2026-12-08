@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveVisionTest {
+    @Test fun durationAndCaptureRateRemainBounded() {
+        assertEquals(2, liveDuration(-1))
+        assertEquals(10, liveDuration(10))
+        assertEquals(5, liveDuration(5))
+        assertEquals(2, liveDuration(60))
+        assertEquals(1000L, liveReadInterval(false, 0))
+        assertEquals(3000L, liveReadInterval(true, 0))
+        assertEquals(3000L, liveReadInterval(false, 3))
+    }
+
     @Test fun liveTextOnlyExistsDuringActiveFreshSession() {
         LiveScreenState.stop()
         try {
