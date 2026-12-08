@@ -7,6 +7,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.app.AlertDialog
+import java.io.File
+import java.util.UUID
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -117,6 +124,11 @@ class ImageStudioActivity : Activity() {
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
     private var active = false
+    private var currentId: String? = null
+    private var currentTitle = "Illustration"
+    private val collection get() = File(filesDir, "image-studio").apply { mkdirs() }
+    private val favoritePrefs get() = getSharedPreferences("studio_favorites", MODE_PRIVATE)
+    private var exportJpeg = false
     private val ai get() = (application as OmniaiApplication).localAi
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -149,7 +161,10 @@ class ImageStudioActivity : Activity() {
         themeChoice = spinner("Thème", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
-        generate = button("Générer une illustration") { createArt() }
+        generate = button("Générer une illustration IA") { createArt() }
+        button("Nouvelle variante IA") { createArt(variation = true) }
+        button("Bibliothèque locale") { showLibrary() }
+        button("Importer une image à modifier") { pickImage() }
         cancel = button("Annuler la génération") { stopGeneration("Génération annulée.") }.apply { isEnabled = false }
         status = label("Prêt. Choisis un thème et une palette.")
         preview = ImageView(this).apply {
@@ -159,7 +174,16 @@ class ImageStudioActivity : Activity() {
             visibility = View.GONE
         }
         column.addView(preview, -1, -2)
-        save = button("Enregistrer en PNG") { exportArt() }.apply { isEnabled = false }
+        button("Modifier : rotation, miroir, couleurs") { editImage() }
+        button("Ajouter aux favoris / retirer") { toggleFavorite() }
+        button("Partager l’image") { shareArt() }
+        save = button("Exporter PNG ou JPG") {
+            if (image != null && operation == null) AlertDialog.Builder(this)
+                .setTitle("Format d’export").setItems(arrayOf("PNG", "JPG")) { _, index ->
+                    exportJpeg = index == 1
+                    exportArt()
+                }.show()
+        }.apply { isEnabled = false }
         setContentView(ScrollView(this).apply { addView(column); isFillViewport = true })
     }
 
@@ -177,7 +201,7 @@ class ImageStudioActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun createArt() {
+    private fun createArt(variation: Boolean = false) {
         if (!active || operation != null || isDeviceLocked(this)) return
         if (!ai.canGenerate) {
             status.text = "Installe Qwen dans Réglages et modèles IA avant de générer."
@@ -195,17 +219,18 @@ class ImageStudioActivity : Activity() {
         cancel.isEnabled = true
         save.isEnabled = false
         status.text = "Composition par Qwen en cours…"
-        operation = ai.generate(studioPrompt(theme, palette), 640) { result ->
+        val prompt = if (variation) studioPrompt(theme, palette).replace(
+            "Arrange layers back to front.", "Arrange layers back to front. Create a distinct alternative composition with different positions and proportions."
+        ) else studioPrompt(theme, palette)
+        operation = ai.generate(prompt, 640) { result ->
             if (!active || token != generation || isFinishing || isDestroyed) return@generate
             operation = null
             generate.isEnabled = true
             cancel.isEnabled = false
             val output = result.mapCatching { renderArt(parseArtScene(it), size.first, size.second) }
             output.onSuccess {
-                image = it
-                preview.setImageBitmap(it)
-                preview.visibility = View.VISIBLE
-                status.text = "Illustration IA créée localement."
+                showImage(it, theme.label + " · " + palette.label)
+                status.text = if (storeCurrent()) "Illustration IA créée et ajoutée à la bibliothèque." else "Illustration créée ; enregistrement local indisponible."
             }.onFailure { status.text = "Composition non valide ou moteur indisponible. Essaie à nouveau ou choisis le modèle avancé." }
             save.isEnabled = image != null
         }
@@ -221,22 +246,155 @@ class ImageStudioActivity : Activity() {
         save.isEnabled = image != null
     }
 
+    private fun showImage(bitmap: Bitmap, title: String, id: String? = null) {
+        currentId = id
+        currentTitle = title
+        image = bitmap
+        preview.setImageBitmap(bitmap)
+        preview.visibility = View.VISIBLE
+        save.isEnabled = true
+    }
+
+    private fun storeCurrent(): Boolean {
+        val bitmap = image ?: return false
+        val id = UUID.randomUUID().toString()
+        val file = File(collection, "$id.png")
+        return runCatching {
+            // Keep storage bounded; ask the user to delete images instead of silently removing them.
+            require(collection.listFiles().orEmpty().count { it.extension == "png" } < 100)
+            file.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            favoritePrefs.edit().putString("title_$id", currentTitle).apply()
+            currentId = id
+            true
+        }.getOrElse { file.delete(); false }
+    }
+
+    private fun showLibrary() {
+        if (operation != null) return
+        val files = collection.listFiles().orEmpty().filter {
+            it.isFile && it.extension == "png" && Regex("[a-f0-9-]{36}").matches(it.nameWithoutExtension)
+        }.sortedWith(compareByDescending<File> { favoritePrefs.getBoolean("favorite_" + it.nameWithoutExtension, false) }.thenByDescending { it.lastModified() })
+        if (files.isEmpty()) { status.text = "Bibliothèque vide."; return }
+        val labels = files.map { file ->
+            val id = file.nameWithoutExtension
+            (if (favoritePrefs.getBoolean("favorite_$id", false)) "★ " else "") +
+                (favoritePrefs.getString("title_$id", "Illustration") ?: "Illustration") +
+                " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified()))
+        }
+        AlertDialog.Builder(this).setTitle("Bibliothèque locale").setItems(labels.toTypedArray()) { _, index ->
+            val file = files[index]
+            val id = file.nameWithoutExtension
+            AlertDialog.Builder(this).setTitle(labels[index])
+                .setItems(arrayOf("Ouvrir", "Favori / retirer des favoris", "Supprimer")) { _, action ->
+                    when (action) {
+                        0 -> BitmapFactory.decodeFile(file.path)?.let { showImage(it, favoritePrefs.getString("title_$id", "Illustration") ?: "Illustration", id) }
+                        1 -> { favoritePrefs.edit().putBoolean("favorite_$id", !favoritePrefs.getBoolean("favorite_$id", false)).apply(); status.text = "Favoris mis à jour." }
+                        2 -> AlertDialog.Builder(this).setMessage("Supprimer cette image de la bibliothèque locale ?")
+                            .setNegativeButton("Annuler", null).setPositiveButton("Supprimer") { _, _ ->
+                                if (file.delete()) {
+                                    favoritePrefs.edit().remove("title_$id").remove("favorite_$id").apply()
+                                    if (currentId == id) currentId = null
+                                    status.text = "Image retirée de la bibliothèque."
+                                } else status.text = "Suppression impossible."
+                            }.show()
+                    }
+                }.show()
+        }.setNegativeButton("Fermer", null).show()
+    }
+
+    private fun toggleFavorite() {
+        if (operation != null || image == null) return
+        if (currentId == null && !storeCurrent()) { status.text = "Bibliothèque pleine ou stockage indisponible."; return }
+        val id = currentId ?: return
+        val next = !favoritePrefs.getBoolean("favorite_$id", false)
+        favoritePrefs.edit().putBoolean("favorite_$id", next).apply()
+        status.text = if (next) "Image ajoutée aux favoris." else "Image retirée des favoris."
+    }
+
+    private fun pickImage() {
+        if (operation != null) return
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
+        }, 82) }.onFailure { status.text = "Sélecteur d’images indisponible." }
+    }
+
+    private fun editImage() {
+        val source = image ?: return
+        if (operation != null) return
+        AlertDialog.Builder(this).setTitle("Retouches locales")
+            .setItems(arrayOf("Rotation 90°", "Miroir horizontal", "Noir et blanc", "Couleurs plus douces")) { _, index ->
+                val result = runCatching {
+                    if (index < 2) {
+                        val matrix = Matrix().apply { if (index == 0) postRotate(90f) else postScale(-1f, 1f) }
+                        Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+                    } else {
+                        Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888).apply {
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                            paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(if (index == 2) 0f else .65f) })
+                            Canvas(this).drawBitmap(source, 0f, 0f, paint)
+                        }
+                    }
+                }
+                result.onSuccess {
+                    showImage(it, "Retouche · $currentTitle")
+                    status.text = if (storeCurrent()) "Retouche enregistrée ; original conservé." else "Retouche créée ; bibliothèque indisponible."
+                }.onFailure { status.text = "Retouche impossible." }
+            }.show()
+    }
+
+    private fun shareArt() {
+        val bitmap = image ?: return
+        if (operation != null) return
+        runCatching {
+            val directory = File(cacheDir, "studio-share").apply { mkdirs() }
+            val file = File(directory, "omniai-${UUID.randomUUID()}.png")
+            directory.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 86_400_000L }.forEach { it.delete() }
+            file.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri("Illustration", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Partager l’image"))
+        }.onFailure { status.text = "Partage indisponible." }
+    }
+
     private fun exportArt() {
         if (image == null) return
         runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/png"
-            putExtra(Intent.EXTRA_TITLE, "omniai-illustration.png")
+            type = if (exportJpeg) "image/jpeg" else "image/png"
+            putExtra(Intent.EXTRA_TITLE, if (exportJpeg) "omniai-illustration.jpg" else "omniai-illustration.png")
         }, 81) }.onFailure { status.text = "Sélecteur de fichiers indisponible." }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 81 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == 82) {
+            val loaded = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                    ?: error("Image indisponible")
+            }
+            loaded.onSuccess { showImage(it, "Image importée"); status.text = "Image importée. Choisis une modification." }
+                .onFailure { status.text = "Impossible d’importer cette image." }
+            return
+        }
+        if (requestCode != 81) return
         val bitmap = image ?: return
         status.text = if (runCatching {
-            contentResolver.openOutputStream(uri, "w")?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } == true
-        }.getOrDefault(false)) "PNG enregistré." else "Impossible d’enregistrer le PNG."
+            contentResolver.openOutputStream(uri, "w")?.use {
+                bitmap.compress(if (exportJpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, if (exportJpeg) 92 else 100, it)
+            } == true
+        }.getOrDefault(false)) "Image exportée." else "Impossible d’exporter l’image."
     }
 }
