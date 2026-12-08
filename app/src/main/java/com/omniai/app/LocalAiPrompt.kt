@@ -75,8 +75,16 @@ internal fun looksLikeAndroidRequest(utterance: String): Boolean {
         "bluetooth|wifi|wi fi|whatsapp|sms|appelle|appeler)\\b").containsMatchIn(text)
 }
 
+internal fun isVisualScreenRequest(normalized: String, visionReady: Boolean): Boolean {
+    if (normalized.startsWith("analyse visuellement") ||
+        normalized.startsWith("regarde cet ecran") || normalized.startsWith("regarde mon ecran")) return true
+    if (!visionReady) return false
+    return Regex("^(?:analyse|decris|observe|explique|resume) (?:mon|cet|l) ecran\\b").containsMatchIn(normalized) ||
+        Regex("^(?:que vois tu|qu est ce que tu vois|qu y a t il) (?:sur|dans) (?:mon|cet|l) ecran\\b").containsMatchIn(normalized)
+}
+
 internal fun isScreenRequest(normalized: String): Boolean {
-    if (normalized.startsWith("regarde cet ecran") || normalized.startsWith("analyse visuellement")) return true
+    if (isVisualScreenRequest(normalized, true)) return true
     if (normalized.startsWith("que vois") || normalized.startsWith("qu est ce que tu vois")) return true
     if (Regex("^explique (?:cette|l) erreur\\b").containsMatchIn(normalized)) return true
     if (Regex("\\b(sur|dans|de) (cet|cette|mon|l) (ecran|page affichee|page)\\b").containsMatchIn(normalized)) return true
