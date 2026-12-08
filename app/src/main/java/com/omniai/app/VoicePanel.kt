@@ -275,7 +275,7 @@ internal class VoicePanel(
                 imagePreview.visibility = VISIBLE
             }
             status.text = if (app.localAi.visionReady) "Image jointe. Choisis Décrire, Lire le texte ou pose ta question."
-                else "Image jointe. Installe la vision locale depuis le chat pour l’analyser."
+                else "Image jointe. Lire le texte fonctionne sans modèle. Pour la décrire, installe la vision locale depuis le chat."
         } else {
             phase.text = "PRÊT"
             status.text = "Image retirée. Tu peux poser une autre question."
@@ -510,6 +510,16 @@ internal class VoicePanel(
             return
         }
         if (visualFile != null && early == null) {
+            if (isImageTextRequest(VoiceCommands.normalize(phrase))) {
+                val file = visualFile ?: return
+                status.text = "Lecture du texte sur l’appareil…"
+                localGeneration = app.localAi.recognizeImageText(file) { result ->
+                    if (!active || id != generation || isDeviceLocked(context)) return@recognizeImageText
+                    localGeneration = null
+                    speak(result.getOrElse { "La lecture du texte a échoué." })
+                }
+                return
+            }
             if (!app.localAi.visionReady) {
                 speak("La vision locale n’est pas installée. Active-la depuis le chat.")
                 return
