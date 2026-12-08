@@ -41,7 +41,8 @@ internal class VoicePanel(
     private val cancelScreen: (() -> Unit)? = null,
     private val voiceHome: Boolean = false,
     private val openSettings: (() -> Unit)? = null,
-    private val liveCapture: (() -> Unit)? = null
+    private val liveCapture: (() -> Unit)? = null,
+    private val openImageStudio: (() -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
@@ -132,6 +133,12 @@ internal class VoicePanel(
                 addView(button("Réglages et modèles IA", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     settings()
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
+            openImageStudio?.let { studio ->
+                addView(button("Studio images IA", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    studio()
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
             addView(orb, dp(if (immersive) 230 else 145), dp(if (immersive) 230 else 145))
@@ -555,6 +562,12 @@ internal class VoicePanel(
         if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
             context.stopService(Intent(context, LiveVisionService::class.java))
             speak("Partage d’écran arrêté.")
+            return
+        }
+        if (openImageStudio != null && (normalized in setOf("ouvre le studio images", "studio images", "genere une image", "cree une image", "creer une image") ||
+                normalized.startsWith("cree une illustration") || normalized.startsWith("genere une illustration"))) {
+            pauseForMedia()
+            openImageStudio.invoke()
             return
         }
         val publicTopic = publicSearchTopic(phrase)
