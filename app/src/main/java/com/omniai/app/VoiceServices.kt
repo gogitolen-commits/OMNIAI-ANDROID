@@ -81,6 +81,9 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
             pendingVision?.let { finishVisionRequest(it) }
             screenGeneration?.cancel()
             screenGeneration = null
+        }, liveCapture = {
+            openFromSession(Intent(sessionContext, LiveVisionConsentActivity::class.java))
+            hide()
         }).also { panel = it }
     }
 
@@ -422,6 +425,8 @@ class VoiceToolActivity : Activity() {
                 startActivity(Intent(this, MainActivity::class.java)
                     .putExtra("voice_preferences", true)
                     .putExtra("return_to_voice", true))
+            }, liveCapture = {
+                startActivity(Intent(this, LiveVisionConsentActivity::class.java))
             })
         setContentView(panel)
         panel.post {
