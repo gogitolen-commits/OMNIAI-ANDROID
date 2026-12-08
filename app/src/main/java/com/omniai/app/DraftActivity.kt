@@ -116,10 +116,19 @@ class DraftActivity : Activity() {
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + it.drop(1)).buildUpon()
                             .appendQueryParameter("text", message).build())
                     }
+                    // A numbered target must never silently become a generic share.
+                    if (number != null && link == null) {
+                        phone.error = "Pour ouvrir ce contact directement, saisis le numéro international avec + et l’indicatif du pays."
+                        return
+                    }
                     val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
-                    val whatsapp = listOfNotNull(link, share).flatMap { target ->
-                        packages.map { Intent(target).setPackage(it) }
-                    }.firstOrNull { it.resolveActivity(packageManager) != null } ?: throw ActivityNotFoundException()
+                    val target = link ?: share
+                    val whatsapp = packages.map { Intent(target).setPackage(it) }
+                        .firstOrNull { it.resolveActivity(packageManager) != null }
+                    if (whatsapp == null) {
+                        notice("WhatsApp ne peut pas ouvrir ce brouillon. Vérifie l’application et le numéro.")
+                        return
+                    }
                     startActivity(whatsapp)
                 }
             }
