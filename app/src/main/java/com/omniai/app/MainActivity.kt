@@ -925,7 +925,8 @@ class MainActivity : Activity() {
         label("IA locale", large = true)
         val chosen = localAi.profile
         label("Modèle actif : " + chosen.title, strong = true)
-        label("Choisis le moteur selon les ressources de ton téléphone.")
+        label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
+        localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
         LocalModelProfile.values().forEach { profile ->
             val mode = if (profile == LocalModelProfile.LIGHT) "Léger" else "Avancé"
             val installed = if (localAi.installed(profile)) " · installé" else ""
