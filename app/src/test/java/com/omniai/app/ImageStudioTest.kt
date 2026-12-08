@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ImageStudioTest {
+    @Test fun templatesRemainBoundedAndDeterministic() {
+        for (theme in ArtTheme.values()) for (palette in ArtPalette.values()) {
+            val scene = templateScene(theme, palette, 42L)
+            assertEquals(scene, templateScene(theme, palette, 42L))
+            assertTrue(scene.shapes.size in 5..12)
+            for (shape in scene.shapes) {
+                assertTrue(shape.x >= 0 && shape.y >= 0)
+                assertTrue(shape.w > 0 && shape.h > 0)
+                assertTrue(shape.x + shape.w <= 100 && shape.y + shape.h <= 100)
+                assertTrue(Regex("#[0-9A-F]{6}").matches(shape.color))
+            }
+        }
+    }
+
     private val sample = """["#101020",[["r",0,65,100,35,"#443355"],["e",10,10,15,15,"#FFCC44"],["t",0,35,70,60,"#7799AA"],["t",40,40,60,50,"#8844BB"],["e",80,10,5,5,"#FFFFFF"]]]"""
 
     @Test fun acceptsBoundedGeometricIllustration() {
