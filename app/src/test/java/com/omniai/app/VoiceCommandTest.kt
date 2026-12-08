@@ -34,6 +34,17 @@ class VoiceCommandTest {
             VoiceCommands.parse("Écris via SMS à Sam que Je suis arrivé"))
     }
 
+    @Test fun naturalScreenRequestsUseVisionOnlyWhenAvailable() {
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Analyse mon écran"), true))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Décris cet écran"), true))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Que vois-tu sur mon écran ?"), true))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Analyse mon écran"), false))
+        assertTrue(isScreenRequest(VoiceCommands.normalize("Analyse mon écran")))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Regarde cet écran"), false))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Traduis mon écran"), true))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Ouvre WhatsApp"), true))
+    }
+
     @Test fun alarmsRemindersAndStopAreRecognized() {
         assertEquals(listOf(VoiceCommand.Alarm(VoiceTime(7, 30, true))),
             VoiceCommands.parse("Mets une alarme demain à sept heures trente"))
