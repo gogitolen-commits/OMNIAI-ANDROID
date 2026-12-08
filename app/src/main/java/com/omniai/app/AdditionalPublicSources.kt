@@ -68,6 +68,6 @@ internal fun parseLeagueTable(body: String, season: Int): List<WebReference> {
     }
     if (rows.isEmpty()) return emptyList()
     val top = rows.take(5).mapIndexed { index, (name, points) -> "${index + 1}. $name : $points pts" }.joinToString("; ")
-    return listOfNotNull(reference("Bundesliga $season-${season + 1}", top,
+    return listOfNotNull(reference("Bundesliga · Saison $season à ${season + 1}", top,
         "https://api.openligadb.de/getbltable/bl1/$season", "OpenLigaDB"))
 }
