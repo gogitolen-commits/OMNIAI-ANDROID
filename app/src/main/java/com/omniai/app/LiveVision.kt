@@ -103,7 +103,7 @@ class LiveVisionConsentActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 72 && resultCode == RESULT_OK && data != null && !isDeviceLocked(this)) {
+        if (Build.VERSION.SDK_INT >= 29 && requestCode == 72 && resultCode == RESULT_OK && data != null && !isDeviceLocked(this)) {
             runCatching {
                 startForegroundService(Intent(this, LiveVisionService::class.java)
                     .putExtra("consent", data).putExtra("result", resultCode).putExtra("duration_minutes", durationMinutes))
