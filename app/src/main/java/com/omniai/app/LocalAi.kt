@@ -95,6 +95,8 @@ internal class LocalAi(context: Context) {
     fun visionInstalled(p: LocalModelProfile) = installed(p) && visionRuntime.isFile && projector(p).length() == p.projectorBytes
     val ready get() = installed(profile)
     val visionReady get() = visionInstalled(profile)
+    val canGenerate get() = ready || (profile == LocalModelProfile.ADVANCED && installed(LocalModelProfile.LIGHT))
+    val canLook get() = visionReady || (profile == LocalModelProfile.ADVANCED && visionInstalled(LocalModelProfile.LIGHT))
     val isDownloading get() = downloading.get()
 
     @Synchronized fun download(vision: Boolean = false) {
