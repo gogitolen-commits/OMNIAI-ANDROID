@@ -28,7 +28,7 @@ internal fun parseNasa(body: String): List<WebReference> {
         val id = item.optString("nasa_id")
         if (!Regex("[A-Za-z0-9_-]{1,100}").matches(id)) return@mapNotNull null
         val title = item.optString("title")
-        val date = item.optString("date_created").take(10)
+        val date = item.optString("date_created").take(4).takeIf { Regex("[0-9]{4}").matches(it) }.orEmpty()
         reference(title, "Archive scientifique NASA · $date. " + item.optString("description").take(350),
             "https://images.nasa.gov/details/$id", "NASA")
     }.take(3)
