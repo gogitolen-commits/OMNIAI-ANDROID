@@ -400,6 +400,7 @@ class VoiceToolActivity : Activity() {
     private var photoOutput: java.io.File? = null
     private var localImage: java.io.File? = null
     private var mediaGeneration = 0
+    private var resumeImageVoice = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -419,7 +420,7 @@ class VoiceToolActivity : Activity() {
                 val file = java.io.File(imagePath)
                 if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) {
                     panel.attachImage(file)
-                    if (foreground && hasMicrophone(this)) panel.activate()
+                    resumeVoiceForImage()
                 }
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
@@ -436,10 +437,19 @@ class VoiceToolActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (resumeImageVoice) resumeVoiceForImage()
+    }
+
+    private fun resumeVoiceForImage() {
+        resumeImageVoice = false
+        if (!hasMicrophone(this) || isDeviceLocked(this) || isFinishing || isDestroyed) return
+        if (foreground) panel.activate()
+        else resumeImageVoice = true
     }
 
     override fun onPause() {
         foreground = false
+        resumeImageVoice = false
         panel.pauseForMedia()
         super.onPause()
     }
@@ -458,12 +468,16 @@ class VoiceToolActivity : Activity() {
     }
 
     private fun takePhoto() {
+        mediaGeneration++
+        resumeImageVoice = false
         runCatching { takeChatPhoto(VOICE_CAMERA) }.onSuccess { photoOutput = it }.onFailure {
             panel.screenStatus("L’appareil photo est indisponible.", false)
         }
     }
 
     private fun choosePhoto() {
+        mediaGeneration++
+        resumeImageVoice = false
         runCatching { startActivityForResult(imagePicker(), VOICE_IMAGE) }.onFailure {
             panel.screenStatus("Le sélecteur d’images est indisponible.", false)
         }
@@ -476,6 +490,7 @@ class VoiceToolActivity : Activity() {
         val original = if (request == VOICE_CAMERA) photoOutput.also { photoOutput = null } else null
         if (result != RESULT_OK) {
             original?.delete()
+            panel.screenStatus("Sélection annulée. Touche Micro pour reprendre.", false)
             return
         }
         val uri = if (original != null) androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", original)
@@ -491,7 +506,8 @@ class VoiceToolActivity : Activity() {
                     localImage?.delete()
                     localImage = prepared
                     panel.attachImage(prepared)
-                    if (foreground && hasMicrophone(this)) panel.activate()
+                    // Only resume automatically when returning directly from the picker.
+                    if (foreground) resumeVoiceForImage()
                 }
             }
         }
