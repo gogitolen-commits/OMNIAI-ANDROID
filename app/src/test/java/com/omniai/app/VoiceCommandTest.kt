@@ -23,6 +23,17 @@ class VoiceCommandTest {
         assertEquals(listOf(VoiceCommand.Draft("call", "Maman")), VoiceCommands.parse("Appelle Maman"))
     }
 
+    @Test fun naturalMessageRequestsPrepareDrafts() {
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "Je serai en retard.")),
+            VoiceCommands.parse("OMNIAI, écris sur WhatsApp à Paul que Je serai en retard."))
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "")),
+            VoiceCommands.parse("Écris un message à Paul sur WhatsApp"))
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "Salut, puis ouvre Chrome !")),
+            VoiceCommands.parse("Sur WhatsApp écris à Paul : Salut, puis ouvre Chrome !"))
+        assertEquals(listOf(VoiceCommand.Draft("sms", "Sam", "Je suis arrivé")),
+            VoiceCommands.parse("Écris via SMS à Sam que Je suis arrivé"))
+    }
+
     @Test fun alarmsRemindersAndStopAreRecognized() {
         assertEquals(listOf(VoiceCommand.Alarm(VoiceTime(7, 30, true))),
             VoiceCommands.parse("Mets une alarme demain à sept heures trente"))
