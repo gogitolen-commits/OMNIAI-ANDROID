@@ -78,6 +78,25 @@ internal class VoicePanel(
     private val indicator = display("", 13f, Palette.cyan).apply { visibility = GONE }
     private var liveButton: Button? = null
     private val utterance = display("", 15f, Palette.text)
+    private val imagePreview = android.widget.ImageView(context).apply {
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        contentDescription = "Aperçu de l’image jointe"
+        visibility = GONE
+    }
+    private val imageActions = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        visibility = GONE
+        addView(button("Décrire", Palette.elevated, Palette.text) {
+            execute("Décris cette image.")
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        addView(button("Lire le texte", Palette.elevated, Palette.text) {
+            execute("Lis le texte visible sur cette image.")
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        addView(button("Retirer", Palette.elevated, Palette.text) {
+            pauseForMedia()
+            attachImage(null)
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+    }
     private val input = EditText(context).apply {
         hint = "Écrire une commande"
         textSize = 15f
@@ -109,6 +128,8 @@ internal class VoicePanel(
             addView(wakeBadge, -1, -2)
             addView(status, -1, -2)
             addView(utterance, -1, -2)
+            addView(imagePreview, -1, dp(112))
+            addView(imageActions, -1, -2)
             addView(confirmAction, -1, dp(48))
             if (screenQuestion != null && directMode != null) {
                 val options = LinearLayout(context).apply {
@@ -241,9 +262,23 @@ internal class VoicePanel(
         visualFile = file
         visualTurns.clear()
         active = true
+        imagePreview.setImageDrawable(null)
+        imagePreview.visibility = GONE
+        imageActions.visibility = if (file == null) GONE else VISIBLE
         if (file != null) {
-            status.text = if (app.localAi.visionReady) "Image jointe. Touche Micro ou écris ta question."
+            val thumbnail = runCatching {
+                android.graphics.BitmapFactory.decodeFile(file.absolutePath,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 })
+            }.getOrNull()
+            if (thumbnail != null) {
+                imagePreview.setImageBitmap(thumbnail)
+                imagePreview.visibility = VISIBLE
+            }
+            status.text = if (app.localAi.visionReady) "Image jointe. Choisis Décrire, Lire le texte ou pose ta question."
                 else "Image jointe. Installe la vision locale depuis le chat pour l’analyser."
+        } else {
+            phase.text = "PRÊT"
+            status.text = "Image retirée. Tu peux poser une autre question."
         }
     }
 
