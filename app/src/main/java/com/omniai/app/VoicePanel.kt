@@ -284,7 +284,7 @@ internal class VoicePanel(
                 imagePreview.setImageBitmap(thumbnail)
                 imagePreview.visibility = VISIBLE
             }
-            status.text = if (app.localAi.visionReady) "Image jointe. Choisis Décrire, Lire le texte ou pose ta question."
+            status.text = if (app.localAi.canLook) "Image jointe. Choisis Décrire, Lire le texte ou pose ta question."
                 else "Image jointe. Lire le texte fonctionne sans modèle. Pour la décrire, installe la vision locale dans Réglages et modèles IA."
         } else {
             phase.text = "PRÊT"
@@ -547,7 +547,7 @@ internal class VoicePanel(
                 }
                 return
             }
-            if (!app.localAi.visionReady) {
+            if (!app.localAi.canLook) {
                 speak("La vision locale n’est pas installée. Active-la dans Réglages et modèles IA.")
                 return
             }
@@ -578,11 +578,10 @@ internal class VoicePanel(
         }
         if (screen == true) return
         val commands = early
+        val quickReply = fastVoiceReply(phrase)
         if (commands != null) runCommands(commands, id)
-        else if (fastVoiceReply(phrase) != null) {
-            speak(fastVoiceReply(phrase)!!)
-        }
-        else if (app.localAi.ready) interpretNaturally(phrase, id)
+        else if (quickReply != null) speak(quickReply)
+        else if (app.localAi.canGenerate) interpretNaturally(phrase, id)
         else {
             val simple = localAssistantReply(phrase, emptyList(), "fr")
             status.text = simple ?: VoiceActionRunner.examples
