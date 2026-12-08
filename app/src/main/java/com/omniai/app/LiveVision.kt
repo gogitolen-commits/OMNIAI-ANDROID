@@ -236,13 +236,25 @@ class LiveVisionService : Service() {
                 require(stride == 4)
                 val padded = plane.rowStride / stride
                 require(padded >= image.width && padded <= 4096)
-                val full = Bitmap.createBitmap(padded, image.height, Bitmap.Config.ARGB_8888)
-                try {
-                    plane.buffer.rewind()
-                    full.copyPixelsFromBuffer(plane.buffer)
-                    if (padded == image.width) full.copy(Bitmap.Config.ARGB_8888, false)
-                    else Bitmap.createBitmap(full, 0, 0, image.width, image.height)
-                } finally { full.recycle() }
+                // Copy only the valid pixels from each row. Some devices omit padding
+                // after the last row of the ImageReader buffer.
+                val rowBytes = image.width * stride
+                val packed = java.nio.ByteBuffer.allocate(rowBytes * image.height)
+                val sourceBuffer = plane.buffer.duplicate()
+                val limit = sourceBuffer.limit()
+                val base = sourceBuffer.position()
+                for (row in 0 until image.height) {
+                    val offset = base + row * plane.rowStride
+                    require(offset + rowBytes <= limit)
+                    sourceBuffer.limit(limit)
+                    sourceBuffer.position(offset)
+                    sourceBuffer.limit(offset + rowBytes)
+                    packed.put(sourceBuffer)
+                }
+                packed.flip()
+                Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).apply {
+                    copyPixelsFromBuffer(packed)
+                }
             }.getOrNull()
         } ?: run { LiveScreenState.clear(); return }
         val version = epoch
