@@ -68,6 +68,14 @@ internal fun modelActionPrompt(message: String): String {
         cleanForModel(message, 1600) + "<|im_end|>\n" + NON_THINKING_START
 }
 
+// Deliberately narrow: do not replace substantive questions with canned answers.
+internal fun fastVoiceReply(utterance: String): String? = when (VoiceCommands.normalize(utterance)) {
+    "bonjour", "salut", "yo", "bonsoir" -> "Bonjour ! Comment puis-je t’aider ?"
+    "merci", "merci beaucoup" -> "Avec plaisir."
+    "tu es la", "allo" -> "Oui, je t’écoute."
+    else -> null
+}
+
 internal fun looksLikeAndroidRequest(utterance: String): Boolean {
     val text = VoiceCommands.normalize(utterance)
     if (Regex("^(comment|pourquoi|qu est ce que|explique) ").containsMatchIn(text)) return false
