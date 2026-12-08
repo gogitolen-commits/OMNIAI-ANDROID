@@ -3,19 +3,25 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val experimentalStudio = providers.gradleProperty("omniaiExperimentalStudio").orNull == "true"
+
 android {
     namespace = "com.omniai.app"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.omniai.app"
-        minSdk = 23
+        minSdk = if (experimentalStudio) 24 else 23
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.5.0"
+        versionCode = 17
+        versionName = "2.5.1"
         if (providers.gradleProperty("omniaiArm64Only").orNull == "true") {
             ndk.abiFilters.add("arm64-v8a")
         }
+    }
+
+    sourceSets.getByName("main") {
+        java.srcDir(if (experimentalStudio) "src/experimentalStudio/java" else "src/standardStudio/java")
     }
 
     compileOptions {
@@ -37,6 +43,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    if (experimentalStudio) implementation("com.google.mediapipe:tasks-vision-image-generator:0.10.26")
     implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:translate:17.0.3")
