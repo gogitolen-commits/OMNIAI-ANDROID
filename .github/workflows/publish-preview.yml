@@ -1,0 +1,52 @@
+name: Publier OMNIAI 2.1.1 test
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: omniai-preview-2-1-1
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Télécharger la compilation vérifiée
+        uses: actions/download-artifact@v4
+        with:
+          name: OMNIAI-test-arm64
+          run-id: 48141886010
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Vérifier et préparer les fichiers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          mv OMNIAI-test-arm64.apk OMNIAI-2.1.1-test-arm64.apk
+          sha256sum OMNIAI-2.1.1-test-arm64.apk > SHA256SUMS
+      - name: Créer la préversion publique
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v2.1.1-test
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "La préversion existe déjà. Aucun fichier ne sera écrasé."
+            exit 0
+          fi
+          gh release create "$tag" dist/OMNIAI-2.1.1-test-arm64.apk dist/SHA256SUMS \
+            --target 37751511f4a45702f5b27511c292ee910c4f1f14 \
+            --title "OMNIAI 2.1.1 — Préversion ARM64" --prerelease --latest=false \
+            --notes "APK de test ARM64 issu de la compilation GitHub Actions 48141886010 (réussie). Signature de test différente de la production : la mise à jour d'une installation existante peut être refusée. Vision, vocal et messagerie à valider sur appareil. Ne pas désactiver Play Protect. Modèles locaux séparés."
