@@ -90,7 +90,7 @@ internal fun parseArtScene(raw: String): ArtScene {
 }
 
 internal enum class StudioEngine(val label: String) {
-    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA")
+    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA"), DIFFUSION("Diffusion locale · expérimentale")
 }
 
 internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): ArtScene {
@@ -172,6 +172,7 @@ class ImageStudioActivity : Activity() {
     private lateinit var cancel: Button
     private lateinit var save: Button
     private lateinit var engineChoice: Spinner
+    private val engines get() = StudioEngine.values().filter { it != StudioEngine.DIFFUSION || StudioDiffusion.included }
     private lateinit var themeChoice: Spinner
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
@@ -211,7 +212,7 @@ class ImageStudioActivity : Activity() {
         label("OMNIAI · Studio images", 25f)
         label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
         button("Retour à l’assistant vocal") { finish() }
-        engineChoice = spinner("Moteur", StudioEngine.values().map { it.label })
+        engineChoice = spinner("Moteur", engines.map { it.label })
         themeChoice = spinner("Thème", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
@@ -258,13 +259,41 @@ class ImageStudioActivity : Activity() {
 
     private fun createArt(variation: Boolean = false) {
         if (!active || operation != null || segmenting || isDeviceLocked(this)) return
-        val engine = StudioEngine.values()[engineChoice.selectedItemPosition]
+        val engine = engines[engineChoice.selectedItemPosition]
         val theme = ArtTheme.values()[themeChoice.selectedItemPosition]
         val palette = ArtPalette.values()[paletteChoice.selectedItemPosition]
         val size = when (formatChoice.selectedItemPosition) {
             1 -> 1024 to 576
             2 -> 576 to 1024
             else -> 768 to 768
+        }
+        if (engine == StudioEngine.DIFFUSION) {
+            if (formatChoice.selectedItemPosition != 0) {
+                status.text = "La diffusion expérimentale produit uniquement des images carrées."
+                return
+            }
+            val token = ++generation
+            generate.isEnabled = false
+            cancel.isEnabled = true
+            save.isEnabled = false
+            status.text = "Initialisation du moteur de diffusion…"
+            operation = StudioDiffusion.generate(this, theme, palette, { step, total ->
+                if (active && token == generation) status.text = "Diffusion · $step / $total"
+            }) { result ->
+                if (!active || token != generation || isFinishing || isDestroyed) return@generate
+                operation = null
+                generate.isEnabled = true
+                cancel.isEnabled = false
+                result.onSuccess {
+                    showImage(it, "Diffusion expérimentale · " + theme.label)
+                    status.text = if (storeCurrent()) "Image générée et enregistrée." else "Image générée ; bibliothèque indisponible."
+                }.onFailure {
+                    status.text = it.message?.takeIf { message -> message.startsWith("Modèle") || message.startsWith("RAM") || message.startsWith("Téléphone") || message.startsWith("ARM64") }
+                        ?: "Diffusion indisponible sur cet appareil. Utilise Qwen ou Composition rapide."
+                }
+                save.isEnabled = image != null
+            }
+            return
         }
         if (engine == StudioEngine.TEMPLATES) {
             val bitmap = renderArt(templateScene(theme, palette, System.nanoTime()), size.first, size.second)
