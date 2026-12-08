@@ -50,6 +50,7 @@ internal object LiveScreenState {
 }
 
 class LiveVisionConsentActivity : Activity() {
+    private var durationMinutes = 2
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -65,17 +66,26 @@ class LiveVisionConsentActivity : Activity() {
             return
         }
         AlertDialog.Builder(this).setTitle("Démarrer Vision Live ?")
-            .setMessage("Choisis une application à partager si Android le propose. Sinon, tout l’écran peut être visible. Évite les écrans privés, mots de passe et paiements. OMNIAI lit localement le texte, sans sauvegarder ni transmettre les captures. La session dure au maximum deux minutes et peut être arrêtée dans la notification.")
+            .setMessage("Choisis une application à partager si Android le propose. Sinon, tout l’écran peut être visible. Évite les écrans privés, mots de passe et paiements. OMNIAI lit localement le texte, sans sauvegarder ni transmettre les captures. Tu peux arrêter le partage dans la notification.")
             .setNegativeButton("Annuler") { _, _ -> finish() }
             .setPositiveButton("Continuer") { _, _ ->
-                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71)
-                else requestProjection()
+                AlertDialog.Builder(this).setTitle("Durée de Vision Live")
+                    .setItems(arrayOf("2 minutes", "5 minutes", "10 minutes")) { _, selected ->
+                        durationMinutes = listOf(2, 5, 10)[selected]
+                        requestNotificationAccess()
+                    }.setNegativeButton("Annuler") { _, _ -> finish() }
+                    .setOnCancelListener { finish() }.show()
             }.setOnCancelListener { finish() }.show()
     }
 
+    private fun requestNotificationAccess() {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71)
+                else requestProjection()
+    }
+
     private fun requestProjection() {
-        if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+        if (Build.VERSION.SDK_INT < 29 || !getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
             Toast.makeText(this, "Autorise les notifications OMNIAI pour pouvoir arrêter Vision Live.", Toast.LENGTH_LONG).show()
             finish()
             return
@@ -96,7 +106,7 @@ class LiveVisionConsentActivity : Activity() {
         if (requestCode == 72 && resultCode == RESULT_OK && data != null && !isDeviceLocked(this)) {
             runCatching {
                 startForegroundService(Intent(this, LiveVisionService::class.java)
-                    .putExtra("consent", data).putExtra("result", resultCode))
+                    .putExtra("consent", data).putExtra("result", resultCode).putExtra("duration_minutes", durationMinutes))
             }.onFailure {
                 Toast.makeText(this, "Android a refusé le partage d’écran.", Toast.LENGTH_LONG).show()
             }
@@ -111,6 +121,8 @@ class LiveVisionService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var startedAt = 0L
+    private var durationMinutes = 2
+    private val power by lazy { getSystemService(android.os.PowerManager::class.java) }
     private var lastRead = 0L
     private var busy = false
     private var stopping = false
@@ -125,7 +137,7 @@ class LiveVisionService : Service() {
             if (isDeviceLocked(this@LiveVisionService) ||
                 !getSystemService(NotificationManager::class.java).areNotificationsEnabled() ||
                 getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
-                SystemClock.elapsedRealtime() - startedAt >= 120_000L) {
+                SystemClock.elapsedRealtime() - startedAt >= durationMinutes * 60_000L) {
                 finishCapture()
             } else main.postDelayed(this, 500)
         }
@@ -162,6 +174,7 @@ class LiveVisionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        durationMinutes = liveDuration(intent?.getIntExtra("duration_minutes", 2) ?: 2)
         runCatching {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             val manager = getSystemService(MediaProjectionManager::class.java)
@@ -200,7 +213,7 @@ class LiveVisionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_omniai)
             .setContentTitle("OMNIAI · Vision Live active")
-            .setContentText("Lecture locale de l’écran · arrêt automatique après 2 minutes")
+            .setContentText("Lecture locale · arrêt automatique après $durationMinutes min")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, "Arrêter le partage", stop).build()).build()
     }
@@ -228,7 +241,7 @@ class LiveVisionService : Service() {
         val frame = runCatching { source.acquireLatestImage() }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtime()
         val bitmap = frame.use { image ->
-            if (source !== reader || stopping || !visible || busy || now - lastRead < 1_500L || isDeviceLocked(this)) return
+            if (source !== reader || stopping || !visible || busy || now - lastRead < liveReadInterval(power.isPowerSaveMode, if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0) || isDeviceLocked(this)) return
             lastRead = now
             runCatching {
                 val plane = image.planes.first()
@@ -310,3 +323,8 @@ internal fun liveFrameSize(width: Int, height: Int): Pair<Int, Int> {
     val scale = minOf(1.0, 1440.0 / maxOf(width, height))
     return (width * scale).toInt().coerceAtLeast(1) to (height * scale).toInt().coerceAtLeast(1)
 }
+
+internal fun liveDuration(minutes: Int): Int = if (minutes in listOf(2, 5, 10)) minutes else 2
+
+internal fun liveReadInterval(powerSave: Boolean, thermal: Int): Long =
+    if (powerSave || thermal >= 3) 3_000L else 1_000L
