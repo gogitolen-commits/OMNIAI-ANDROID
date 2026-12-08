@@ -43,6 +43,17 @@ internal enum class LocalModelProfile(
         else !lowMemory && available >= (if (vision) 2_800L else 1_900L) * 1024 * 1024
 }
 
+internal fun chooseInferenceProfile(
+    selected: LocalModelProfile, preferLight: Boolean, vision: Boolean,
+    available: Long, lowMemory: Boolean, installed: (LocalModelProfile) -> Boolean
+): LocalModelProfile? {
+    val candidates = if (selected == LocalModelProfile.ADVANCED && preferLight)
+        listOf(LocalModelProfile.LIGHT, selected)
+    else if (selected == LocalModelProfile.ADVANCED) listOf(selected, LocalModelProfile.LIGHT)
+    else listOf(selected)
+    return candidates.firstOrNull { installed(it) && it.memoryAllows(available, lowMemory, vision) }
+}
+
 internal class LocalAi(context: Context) {
     private val memory = context.getSystemService(android.app.ActivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -74,6 +85,9 @@ internal class LocalAi(context: Context) {
     private val downloadCanceled = AtomicBoolean()
     private val connection = AtomicReference<HttpURLConnection?>()
     @Volatile var status: String? = null
+        private set
+
+    @Volatile var lastInferenceProfile: LocalModelProfile? = null
         private set
 
     val supported get() = Build.VERSION.SDK_INT >= 28 && runtime.isFile
@@ -127,6 +141,9 @@ internal class LocalAi(context: Context) {
     fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, maxTokens, null, result)
 
+    fun generateFast(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, maxTokens, null, result, preferLight = true)
+
     fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, 256, image, result)
 
@@ -146,23 +163,26 @@ internal class LocalAi(context: Context) {
         return request
     }
 
-    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit): AssistantOperation {
-        val chosen = profile
+    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false): AssistantOperation {
+        val selected = profile
         val request = AssistantOperation()
         inference.execute {
             val answer = runCatching {
                 check(!request.canceled)
                 if (Build.VERSION.SDK_INT >= 28) {
-                    val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
-                    check(chosen.memoryAllows(available.availMem, available.lowMemory, image != null)) {
-                        if (chosen == LocalModelProfile.ADVANCED) "Mémoire disponible insuffisante pour Qwen3.5-2B. Choisis le modèle léger dans Réglages."
-                        else "Mémoire disponible insuffisante. Ferme une application puis réessaie."
-                    }
                     val ocr = image?.let { readImageText(it, request) }.orEmpty()
                     check(!request.canceled)
                     val exact = if (image != null && requestsImageCalculation(prompt)) imageCalculation(ocr) else null
                     val guidance = if (image != null) verifiedImageGuidance(prompt, ocr) else null
-                    exact ?: guidance ?: complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen)
+                    exact ?: guidance ?: run {
+                        val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
+                        val chosen = chooseInferenceProfile(selected, preferLight, image != null,
+                            available.availMem, available.lowMemory) {
+                            if (image != null) visionInstalled(it) else installed(it)
+                        } ?: error("Aucun modèle installé ne dispose d’assez de mémoire. Vérifie les modèles IA dans Réglages.")
+                        lastInferenceProfile = chosen
+                        complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen)
+                    }
                 }
                 else error("Le modèle IA local nécessite Android 9 ou supérieur.")
             }
