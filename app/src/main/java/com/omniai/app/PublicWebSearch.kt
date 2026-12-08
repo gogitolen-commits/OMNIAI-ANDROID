@@ -39,12 +39,21 @@ internal fun parsePublicReferences(body: String): List<WebReference> {
     }.take(3)
 }
 
-internal enum class PublicSource { WIKIPEDIA, WIKIDATA, WEATHER, SCIENCE, ECONOMY, BOOKS }
+internal enum class PublicSource { WIKIPEDIA, WIKIDATA, WEATHER, SCIENCE, ECONOMY, BOOKS, EUROPE_PMC, NASA, NEWS, FOOTBALL }
 
 internal data class PublicQuery(val source: PublicSource, val term: String, val indicator: String = "")
 
 internal fun routePublicQuery(topic: String): PublicQuery {
     val clean = topic.trim()
+    val norm = VoiceCommands.normalize(clean)
+    if (norm == "actualites" || norm == "actualites onu" || norm == "dernieres actualites" || norm == "actualites du jour")
+        return PublicQuery(PublicSource.NEWS, "ONU")
+    if (norm == "classement bundesliga" || norm == "classement de la bundesliga")
+        return PublicQuery(PublicSource.FOOTBALL, "bl1")
+    val pmc = Regex("^(?:Europe PMC|publications en biologie)(?: sur)? +(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
+    if (pmc != null) return PublicQuery(PublicSource.EUROPE_PMC, pmc.groupValues[1].trim())
+    val nasa = Regex("^(?:NASA|images NASA|archives NASA|vidéos NASA)(?: sur)? +(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
+    if (nasa != null) return PublicQuery(PublicSource.NASA, nasa.groupValues[1].trim())
     val weather = Regex("^(?:la )?(?:météo|meteo|température|temperature|prévisions météo)(?:\\s+(?:actuelle|aujourd'hui))?\\s+(?:à|a|de|pour|au|en)\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
     if (weather != null) return PublicQuery(PublicSource.WEATHER, weather.groupValues[1].trim())
     val science = Regex("^(?:articles scientifiques|publications scientifiques|études scientifiques|etudes scientifiques)(?:\\s+sur)?\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)
@@ -60,7 +69,7 @@ internal fun routePublicQuery(topic: String): PublicQuery {
 
 private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 private fun plain(value: String) = value.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
-private fun reference(title: String, excerpt: String, url: String, provider: String): WebReference? {
+internal fun reference(title: String, excerpt: String, url: String, provider: String): WebReference? {
     if (title.isBlank() || excerpt.isBlank() || !publicSearchAllowed(title) || !publicSearchAllowed(excerpt)) return null
     return WebReference(title.take(150), excerpt.take(650), url, provider)
 }
@@ -107,14 +116,14 @@ internal object PublicWebSearch {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private fun get(address: String, request: AssistantOperation): String {
+    private fun get(address: String, request: AssistantOperation, accept: String = "application/json"): String {
         check(!request.canceled)
         val connection = (URL(address).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
             connectTimeout = 7_000
             readTimeout = 10_000
             setRequestProperty("User-Agent", "OMNIAI-Android/2.4 (https://github.com/gogitolen-commits/OMNIAI-ANDROID)")
-            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept", accept)
         }
         request.attachConnection(connection)
         try {
@@ -196,6 +205,14 @@ internal object PublicWebSearch {
                 val query = routePublicQuery(topic)
                 require(publicSearchAllowed(query.term))
                 when (query.source) {
+                    PublicSource.EUROPE_PMC -> parseEuropePmc(get("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=3&resultType=lite&query=${enc(query.term)}", request))
+                    PublicSource.NASA -> parseNasa(get("https://images-api.nasa.gov/search?media_type=image&page_size=5&q=${enc(query.term)}", request))
+                    PublicSource.NEWS -> parseUnNews(get("https://news.un.org/feed/subscribe/fr/news/all/rss.xml", request, "application/rss+xml, application/xml"))
+                    PublicSource.FOOTBALL -> {
+                        val calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Berlin"))
+                        val season = calendar.get(java.util.Calendar.YEAR) - if (calendar.get(java.util.Calendar.MONTH) < 6) 1 else 0
+                        parseLeagueTable(get("https://api.openligadb.de/getbltable/bl1/$season", request), season)
+                    }
                     PublicSource.WEATHER -> weather(query.term, request)
                     PublicSource.ECONOMY -> economy(query, request)
                     PublicSource.WIKIDATA -> wikidata(query.term, request)
