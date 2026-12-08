@@ -50,6 +50,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     private var pendingVision: VisionRequest? = null
     private var screenImage: java.io.File? = null
     private var sceneAnswer = ""
+    private var lastLiveSummary: String? = null
     private val refreshLoop = object : Runnable {
         override fun run() {
             if (!shown || !live) return
@@ -148,7 +149,11 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
                 waiting = null
                 callback?.invoke(value)
                 if (live && callback == null) {
-                    panel?.screenStatus(value?.answer("résume") ?: unavailable, true)
+                    val summary = value?.answer("résume") ?: unavailable
+                    if (summary != lastLiveSummary) {
+                        lastLiveSummary = summary
+                        panel?.screenStatus(summary, true)
+                    }
                 }
             }
         }
@@ -220,7 +225,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun answerScreenImage(file: java.io.File, question: String, reply: (String) -> Unit) {
         val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
-        if (!ai.visionReady) {
+        if (!ai.canLook) {
             reply("Installe la vision locale dans OMNIAI pour analyser une image d’écran.")
             return
         }
@@ -237,7 +242,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun askAboutScreen(question: String, reply: (String) -> Unit): Boolean {
         val query = VoiceCommands.normalize(question)
-        val visionReady = (sessionContext.applicationContext as OmniaiApplication).localAi.visionReady
+        val visionReady = (sessionContext.applicationContext as OmniaiApplication).localAi.canLook
         val visual = isVisualScreenRequest(query, visionReady)
         val followUp = screenImage != null && Regex("\\b(image|capture|bouton|ecran)\\b").containsMatchIn(query)
         if (!visual && !followUp && !isScreenRequest(query)) return false
@@ -254,7 +259,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
         if (visual) {
             val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
-            if (!ai.visionReady) {
+            if (!ai.canLook) {
                 reply("Installe la vision locale dans OMNIAI. Tu peux encore demander une analyse du texte de l’écran.")
                 return true
             }
@@ -313,7 +318,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
         val model = (sessionContext.applicationContext as OmniaiApplication).localAi
         val fallback = report.answer(question)
-        if (!model.ready || query.startsWith("ou ") || query.startsWith("comment ")) {
+        if (!model.canGenerate || query.startsWith("ou ") || query.startsWith("comment ")) {
             reply(fallback)
             return
         }
@@ -334,6 +339,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
             return false
         }
         live = true
+        lastLiveSummary = null
         remaining = 30
         panel?.screenStatus("Analyse du texte Android en direct.", true)
         main.post(refreshLoop)
@@ -342,6 +348,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun stopLive() {
         live = false
+        lastLiveSummary = null
         main.removeCallbacks(refreshLoop)
         revision++
         report = null
@@ -370,6 +377,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun clearLocalState() {
         live = false
+        lastLiveSummary = null
         revision++
         main.removeCallbacksAndMessages(null)
         waiting = null
