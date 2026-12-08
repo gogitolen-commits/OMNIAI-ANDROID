@@ -19,14 +19,51 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+internal enum class LocalModelProfile(
+    val title: String, val stem: String, val modelBytes: Long, val projectorBytes: Long,
+    val revision: String, val modelHash: String, val projectorHash: String
+) {
+    LIGHT("Qwen3.5-0.8B", "qwen3.5-0.8b", 532_517_120L, 204_987_232L,
+        "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"),
+    ADVANCED("Qwen3.5-2B", "qwen3.5-2b", 1_280_835_840L, 668_227_264L,
+        "1c466474d208da1a7c4b8cb87ebcdac78f160e34",
+        "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7");
+
+    val modelMb get() = (modelBytes + 999_999L) / 1_000_000L
+    val projectorMb get() = (projectorBytes + 999_999L) / 1_000_000L
+    private val baseUrl get() = "https://huggingface.co/unsloth/$title-GGUF/resolve/$revision/"
+    val modelUrl get() = baseUrl + "$title-Q4_K_M.gguf"
+    val projectorUrl get() = baseUrl + "mmproj-F16.gguf"
+
+    fun memoryAllows(available: Long, lowMemory: Boolean, vision: Boolean): Boolean =
+        if (this == LIGHT) inferenceMemoryBudget(available, lowMemory, vision)
+        else !lowMemory && available >= (if (vision) 2_800L else 1_900L) * 1024 * 1024
+}
+
 internal class LocalAi(context: Context) {
     private val memory = context.getSystemService(android.app.ActivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val directory = File(context.noBackupFilesDir, "local-ai")
-    private val model = File(directory, "qwen3.5-0.8b-q4_k_m.gguf")
-    private val partial = File(directory, "qwen3.5-0.8b-q4_k_m.part")
-    private val projector = File(directory, "qwen3.5-0.8b-mmproj-f16.gguf")
-    private val projectorPartial = File(directory, "qwen3.5-0.8b-mmproj-f16.part")
+    private val modelPreferences = context.getSharedPreferences("local_model", Context.MODE_PRIVATE)
+    @Volatile var profile: LocalModelProfile = runCatching {
+        LocalModelProfile.valueOf(modelPreferences.getString("profile", "LIGHT") ?: "LIGHT")
+    }.getOrDefault(LocalModelProfile.LIGHT)
+        private set
+    private fun model(p: LocalModelProfile) = File(directory, p.stem + "-q4_k_m.gguf")
+    private fun partial(p: LocalModelProfile) = File(directory, p.stem + "-q4_k_m.part")
+    private fun projector(p: LocalModelProfile) = File(directory, p.stem + "-mmproj-f16.gguf")
+    private fun projectorPartial(p: LocalModelProfile) = File(directory, p.stem + "-mmproj-f16.part")
+
+    @Synchronized fun selectProfile(next: LocalModelProfile): Boolean {
+        if (isDownloading) return false
+        profile = next
+        status = null
+        modelPreferences.edit().putString("profile", next.name).apply()
+        return true
+    }
     private val visionRuntime = File(context.applicationInfo.nativeLibraryDir, "libomniai_vision.so")
     private val runtime = File(context.applicationInfo.nativeLibraryDir, "libomniai_inference.so")
     private val downloader = Executors.newSingleThreadExecutor()
@@ -40,19 +77,22 @@ internal class LocalAi(context: Context) {
         private set
 
     val supported get() = Build.VERSION.SDK_INT >= 28 && runtime.isFile
-    val ready get() = supported && model.length() == MODEL_SIZE
-    val visionReady get() = ready && visionRuntime.isFile && projector.length() == PROJECTOR_SIZE
+    fun installed(p: LocalModelProfile) = supported && model(p).length() == p.modelBytes
+    fun visionInstalled(p: LocalModelProfile) = installed(p) && visionRuntime.isFile && projector(p).length() == p.projectorBytes
+    val ready get() = installed(profile)
+    val visionReady get() = visionInstalled(profile)
     val isDownloading get() = downloading.get()
 
-    fun download(vision: Boolean = false) {
-        if (!supported || (vision && !visionRuntime.isFile) || (if (vision) visionReady else ready) || !downloading.compareAndSet(false, true)) return
+    @Synchronized fun download(vision: Boolean = false) {
+        val chosen = profile
+        if (!supported || (vision && !visionRuntime.isFile) || (if (vision) visionInstalled(chosen) else installed(chosen)) || !downloading.compareAndSet(false, true)) return
         downloadCanceled.set(false)
         status = "Préparation du téléchargement…"
         downloader.execute {
             try {
-                if (!ready) installModel(model, partial, MODEL_URL, MODEL_SIZE, MODEL_SHA256, "Texte")
-                if (vision && !visionReady) {
-                    installModel(projector, projectorPartial, PROJECTOR_URL, PROJECTOR_SIZE, PROJECTOR_SHA256, "Vision")
+                if (!installed(chosen)) installModel(model(chosen), partial(chosen), chosen.modelUrl, chosen.modelBytes, chosen.modelHash, "Texte")
+                if (vision && !visionInstalled(chosen)) {
+                    installModel(projector(chosen), projectorPartial(chosen), chosen.projectorUrl, chosen.projectorBytes, chosen.projectorHash, "Vision")
                 }
                 status = if (vision) "Vision installée." else "Modèle installé."
             } catch (failure: Exception) {
@@ -71,11 +111,12 @@ internal class LocalAi(context: Context) {
         connection.getAndSet(null)?.disconnect()
     }
 
-    fun remove() {
+    @Synchronized fun remove() {
         if (!downloading.compareAndSet(false, true)) return
-        downloader.execute {
+        val chosen = profile
+        inference.execute {
             try {
-                status = if (listOf(model, partial, projector, projectorPartial).map { !it.exists() || it.delete() }.all { it }) null
+                status = if (listOf(model(chosen), partial(chosen), projector(chosen), projectorPartial(chosen)).map { !it.exists() || it.delete() }.all { it }) null
                     else "Impossible d’effacer le modèle."
             } finally {
                 downloading.set(false)
@@ -106,20 +147,22 @@ internal class LocalAi(context: Context) {
     }
 
     private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit): AssistantOperation {
+        val chosen = profile
         val request = AssistantOperation()
         inference.execute {
             val answer = runCatching {
                 check(!request.canceled)
                 if (Build.VERSION.SDK_INT >= 28) {
                     val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
-                    check(inferenceMemoryBudget(available.availMem, available.lowMemory, image != null)) {
-                        "Mémoire disponible insuffisante. Ferme une application puis réessaie."
+                    check(chosen.memoryAllows(available.availMem, available.lowMemory, image != null)) {
+                        if (chosen == LocalModelProfile.ADVANCED) "Mémoire disponible insuffisante pour Qwen3.5-2B. Choisis le modèle léger dans Réglages."
+                        else "Mémoire disponible insuffisante. Ferme une application puis réessaie."
                     }
                     val ocr = image?.let { readImageText(it, request) }.orEmpty()
                     check(!request.canceled)
                     val exact = if (image != null && requestsImageCalculation(prompt)) imageCalculation(ocr) else null
                     val guidance = if (image != null) verifiedImageGuidance(prompt, ocr) else null
-                    exact ?: guidance ?: complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image)
+                    exact ?: guidance ?: complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen)
                 }
                 else error("Le modèle IA local nécessite Android 9 ou supérieur.")
             }
@@ -220,8 +263,8 @@ internal class LocalAi(context: Context) {
     }
 
     @RequiresApi(28)
-    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation, image: File?): String {
-        check(ready) { "Installe le modèle IA d’abord." }
+    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation, image: File?, chosen: LocalModelProfile): String {
+        check(installed(chosen)) { "Installe le modèle IA d’abord." }
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
             promptFile.writeText(prompt, Charsets.UTF_8)
@@ -232,13 +275,13 @@ internal class LocalAi(context: Context) {
                 listOf(runtime.absolutePath, "-f", promptFile.absolutePath, "-c", contextSize,
                     "--no-conversation", "--no-display-prompt", "--simple-io", "--temp", "0.3")
             } else {
-                check(visionReady && image.isFile) { "La vision locale ou l’image est indisponible." }
+                check(visionInstalled(chosen) && image.isFile) { "La vision locale ou l’image est indisponible." }
                 listOf(visionRuntime.absolutePath, "-f", promptFile.absolutePath, "-c", "2048",
-                    "--mmproj", projector.absolutePath, "--image", image.absolutePath,
+                    "--mmproj", projector(chosen).absolutePath, "--image", image.absolutePath,
                     "--image-max-tokens", "768", "--no-mmproj-offload", "--temp", "0.1",
                     "-sys", VISION_RULES)
             }
-            val process = ProcessBuilder(command + listOf("-m", model.absolutePath,
+            val process = ProcessBuilder(command + listOf("-m", model(chosen).absolutePath,
                 "-n", maxTokens.toString(), "-t", threads.toString(), "-ngl", "0",
                 "--no-warmup", "--top-p", "0.9", "--repeat-penalty", "1.1")
             ).directory(runtime.parentFile).redirectError(File("/dev/null")).apply {
