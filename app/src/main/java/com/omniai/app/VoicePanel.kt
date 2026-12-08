@@ -716,7 +716,7 @@ internal class VoicePanel(
                 voiceTurns.lastOrNull { it.role == "user" }?.content.orEmpty())
                 .map { it.data.optString("content") }
         } else emptyList()
-        localGeneration = app.localAi.generate(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), 112) { result ->
+        localGeneration = app.localAi.generate(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), voiceTokenBudget(phrase)) { result ->
             if (!active || generation != id || isDeviceLocked(context)) return@generate
             localGeneration = null
             val reply = result.getOrElse { it.message ?: "Le modèle n’a pas pu répondre. Tu peux réessayer." }
