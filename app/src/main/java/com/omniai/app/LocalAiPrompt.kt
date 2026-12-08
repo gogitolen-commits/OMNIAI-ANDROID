@@ -75,6 +75,9 @@ internal fun looksLikeAndroidRequest(utterance: String): Boolean {
         "bluetooth|wifi|wi fi|whatsapp|sms|appelle|appeler)\\b").containsMatchIn(text)
 }
 
+internal fun isImageTextRequest(normalized: String): Boolean =
+    Regex("^(?:lis|lire|extrais|extraire|transcris|transcrire) (?:tout )?(?:le texte|les textes|ce qui est ecrit)(?: visible)?(?: (?:sur|dans|de) (?:cette|l|mon|la) (?:image|photo|capture))?$").matches(normalized)
+
 internal fun isVisualScreenRequest(normalized: String, visionReady: Boolean): Boolean {
     if (normalized.startsWith("analyse visuellement") ||
         normalized.startsWith("regarde cet ecran") || normalized.startsWith("regarde mon ecran")) return true
