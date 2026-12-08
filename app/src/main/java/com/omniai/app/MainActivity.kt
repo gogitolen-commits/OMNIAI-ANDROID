@@ -47,7 +47,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     internal lateinit var panel: LinearLayout
     private lateinit var scroll: ScrollView
-    private var tab = "assistant"
+    private var tab = "account"
     private var allChats = false
     private var page = ""
     private var firstRun = false
@@ -109,7 +109,14 @@ class MainActivity : Activity() {
         }
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        tab = savedInstanceState?.getString("tab") ?: "assistant"
+        val settingsRequested = intent.getBooleanExtra("voice_settings", false) ||
+            intent.getBooleanExtra("voice_preferences", false) ||
+            intent.getBooleanExtra("open_routines", false)
+        if (savedInstanceState == null && !settingsRequested) {
+            openVoiceHome()
+            return
+        }
+        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("android", "account") } ?: "account"
         page = savedInstanceState?.getString("page").orEmpty()
         photoOutput = savedInstanceState?.getString("camera_file")?.let({ java.io.File(it) })
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
@@ -137,7 +144,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        main.post(observe)
+        if (!isFinishing) main.post(observe)
     }
 
     override fun onResume() {
@@ -195,8 +202,7 @@ class MainActivity : Activity() {
         } else if (tab == "assistant" && allChats) {
             allChats = false
             render()
-        } else if (tab != "assistant") switchTab("assistant")
-        else super.onBackPressed()
+        } else super.onBackPressed()
     }
 
     internal fun render(bottom: Boolean = false) {
@@ -274,7 +280,7 @@ class MainActivity : Activity() {
         setPadding(dp(3), dp(3), dp(3), dp(3))
         background = neonPanel(26)
         val sections = listOf(
-            Triple("assistant", "Assistant", Icon.CHAT),
+            Triple("assistant", "Vocal", Icon.MIC),
             Triple("android", "Android", Icon.ANDROID),
             Triple("account", "Compte", Icon.ACCOUNT)
         )
@@ -297,7 +303,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openVoiceHome() {
+        if (!intent.getBooleanExtra("return_to_voice", false)) {
+            startActivity(Intent(this, VoiceToolActivity::class.java).putExtra("voice_home", true))
+        }
+        finish()
+    }
+
     private fun switchTab(next: String) {
+        if (next == "assistant") {
+            openVoiceHome()
+            return
+        }
         draft = composer?.text?.toString() ?: draft
         tab = next
         page = ""
@@ -1156,7 +1173,7 @@ class MainActivity : Activity() {
     private fun accessWelcome() {
         panel.addView(OmniaiMark(this), LinearLayout.LayoutParams(dp(64), dp(64)))
         label("Configurer OMNIAI", large = true)
-        label("Tu peux commencer par écrire. Android te demandera ton accord quand tu choisiras une fonction qui en a besoin.")
+        label("Tu peux utiliser OMNIAI à la voix. Android te demandera ton accord quand tu choisiras une fonction qui en a besoin.")
         button("Voir les autorisations", primary = true) { showPage("access") }
         button("Commencer sans configuration") { finishAccessGuide() }
     }
