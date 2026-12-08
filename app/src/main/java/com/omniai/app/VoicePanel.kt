@@ -80,6 +80,10 @@ internal class VoicePanel(
     }
     private val indicator = display("", 13f, Palette.cyan).apply { visibility = GONE }
     private var liveButton: Button? = null
+    private val webSources = display("", 13f, Palette.cyan).apply {
+        visibility = GONE
+        setTextIsSelectable(true)
+    }
     private val utterance = display("", 15f, Palette.text)
     private val imagePreview = android.widget.ImageView(context).apply {
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
@@ -141,6 +145,7 @@ internal class VoicePanel(
             addView(indicator, -1, -2)
             addView(wakeBadge, -1, -2)
             addView(status, -1, -2)
+            addView(webSources, -1, -2)
             addView(utterance, -1, -2)
             addView(imagePreview, -1, dp(112))
             addView(imageActions, -1, -2)
@@ -304,6 +309,8 @@ internal class VoicePanel(
 
     fun pauseForMedia() {
         cancelScreen?.invoke()
+        webSources.text = ""
+        webSources.visibility = GONE
         resetWake()
         handsFree = false
         generation++
@@ -537,6 +544,8 @@ internal class VoicePanel(
         phase.text = "RÉFLEXION"
         orb.working()
         utterance.text = phrase.take(160)
+        webSources.text = ""
+        webSources.visibility = GONE
         val early = VoiceCommands.parse(phrase)
         if (early?.firstOrNull() == VoiceCommand.Stop) {
             stopAndClose()
@@ -546,6 +555,13 @@ internal class VoicePanel(
         if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
             context.stopService(Intent(context, LiveVisionService::class.java))
             speak("Partage d’écran arrêté.")
+            return
+        }
+        val publicTopic = publicSearchTopic(phrase)
+        if (publicTopic != null) {
+            if (!publicSearchAllowed(publicTopic)) {
+                speak("Je peux rechercher des connaissances publiques, sans données privées ni recherches à risque.")
+            } else searchPublicKnowledge(publicTopic, id)
             return
         }
         val explicitVisual = normalized.startsWith("analyse visuellement") && screenQuestion != null
@@ -705,6 +721,31 @@ internal class VoicePanel(
                 status.text = describeProposal(action)
                 speak(status.text.toString())
             }
+        }
+    }
+
+    private fun searchPublicKnowledge(topic: String, id: Int) {
+        phase.text = "RECHERCHE INTERNET"
+        status.text = "Consultation de Wikipédia en français…"
+        localGeneration = PublicWebSearch.lookup(topic) { result ->
+            if (!active || generation != id || isDeviceLocked(context)) return@lookup
+            localGeneration = null
+            val sources = result.getOrElse {
+                speak("La recherche en ligne est indisponible. Vérifie ta connexion et réessaie.")
+                return@lookup
+            }
+            if (sources.isEmpty()) {
+                speak("Je n’ai trouvé aucune source exploitable. Essaie un sujet plus précis.")
+                return@lookup
+            }
+            val first = sources.first()
+            val answer = "D’après Wikipédia, article « ${first.title} » : ${first.excerpt}"
+            speak(answer)
+            webSources.text = sources.joinToString("\n\n", prefix = "Sources Wikipédia · CC BY-SA\n") {
+                it.title + "\n" + it.url
+            }
+            android.text.util.Linkify.addLinks(webSources, android.text.util.Linkify.WEB_URLS)
+            webSources.visibility = VISIBLE
         }
     }
 
