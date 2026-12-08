@@ -69,7 +69,7 @@ class MainActivity : Activity() {
     private val sending get() = assistantState.sending
     private val generatingLocally get() = assistantState.generatingLocally
     private var chatFeedback: ChatFeedback? = null
-    private var displayedModelState: Triple<Boolean, Boolean, String?>? = null
+    private var displayedModelState: List<Any?>? = null
     private var chatCount = 80
     private var speech: TextToSpeech? = null
     private var speechReady = false
@@ -685,7 +685,7 @@ class MainActivity : Activity() {
 
     private fun sendVisual(file: java.io.File, question: String) {
         if (!localAi.visionReady) {
-            confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) 205 else 738} Mo. Les images restent sur ton appareil.") {
+            confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
             }
@@ -912,7 +912,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun modelState() = Triple(localAi.visionReady, localAi.isDownloading, localAi.status)
+    private fun modelState(): List<Any?> = listOf(localAi.profile, localAi.ready, localAi.visionReady, localAi.isDownloading, localAi.status)
 
     private fun openLocalAi() {
         draft = composer?.text?.toString() ?: draft
@@ -923,8 +923,21 @@ class MainActivity : Activity() {
     private fun localAiScreen() {
         displayedModelState = modelState()
         label("IA locale", large = true)
-        label(LocalAi.MODEL_NAME, strong = true)
-        label(LocalAi.MODEL_SIZE_MB.toString() + " Mo · Android 9 ou supérieur · ARM64")
+        val chosen = localAi.profile
+        label("Modèle actif : " + chosen.title, strong = true)
+        label("Choisis le moteur selon les ressources de ton téléphone.")
+        LocalModelProfile.values().forEach { profile ->
+            val mode = if (profile == LocalModelProfile.LIGHT) "Léger" else "Avancé"
+            val installed = if (localAi.installed(profile)) " · installé" else ""
+            button("$mode · ${profile.title}$installed", primary = chosen == profile) {
+                if (localAi.selectProfile(profile)) render()
+                else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
+            }
+        }
+        label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
+        if (chosen == LocalModelProfile.ADVANCED) {
+            label("Le 2B peut améliorer les réponses mais demande plus de mémoire et peut être plus lent. Les seuils de RAM sont provisoires ; reviens au modèle léger si nécessaire.")
+        }
         if (!localAi.supported) {
             label("Le modèle de cette version est réservé aux appareils compatibles ARM64.")
             return
@@ -934,14 +947,14 @@ class MainActivity : Activity() {
             button("Interrompre le téléchargement") { localAi.cancelDownload() }
         } else if (localAi.ready) {
             label(if (localAi.visionReady) "Texte et vision installés." else "Moteur texte installé.")
-            if (!localAi.visionReady) button("Ajouter la vision · 205 Mo", primary = true) { localAi.download(vision = true) }
+            if (!localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
             button("Retirer le modèle") {
-                confirm("Retirer le modèle IA de cet appareil ?") { localAi.remove() }
+                confirm("Retirer ${chosen.title} de cet appareil ? L’autre modèle sera conservé.") { localAi.remove() }
             }
         } else {
             label(localAi.status ?: "Après le téléchargement, tu peux discuter hors ligne dans OMNIAI.")
-            button("Installer texte et vision · 738 Mo", primary = true) { localAi.download(vision = true) }
-            button("Installer le texte seul · 533 Mo") { localAi.download() }
+            button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            button("Installer le texte seul · ${chosen.modelMb} Mo") { localAi.download() }
         }
     }
 
