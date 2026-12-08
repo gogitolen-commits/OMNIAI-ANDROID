@@ -7,6 +7,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAiTest {
+    @Test fun adaptiveModelRoutingPrefersLightForSimpleRequests() {
+        val advanced = LocalModelProfile.ADVANCED
+        val light = LocalModelProfile.LIGHT
+        val gib = 1024L * 1024 * 1024
+        assertEquals(light, chooseInferenceProfile(advanced, true, false, 4 * gib, false) { true })
+        assertEquals(advanced, chooseInferenceProfile(advanced, false, false, 4 * gib, false) { true })
+        assertEquals(light, chooseInferenceProfile(advanced, false, true, 2 * gib, false) { true })
+        assertEquals(advanced, chooseInferenceProfile(advanced, true, false, 4 * gib, false) { it == advanced })
+        assertNull(chooseInferenceProfile(advanced, false, true, 2 * gib, false) { it == advanced })
+        assertNull(chooseInferenceProfile(advanced, false, false, 4 * gib, true) { true })
+        assertNull(chooseInferenceProfile(light, false, false, 4 * gib, false) { it == advanced })
+    }
+
+    @Test fun quickVoiceRepliesOnlyHandleSimplePhrases() {
+        assertTrue(fastVoiceReply("Bonjour !") != null)
+        assertTrue(fastVoiceReply("Merci.") != null)
+        assertNull(fastVoiceReply("Bonjour, explique la gravité"))
+        assertNull(fastVoiceReply("Quelle est la capitale du Gabon ?"))
+        assertNull(fastVoiceReply("Ouvre Chrome"))
+    }
+
     @Test fun modelProfilesKeepSeparateWeightsAndProjectors() {
         val light = LocalModelProfile.LIGHT
         val advanced = LocalModelProfile.ADVANCED
