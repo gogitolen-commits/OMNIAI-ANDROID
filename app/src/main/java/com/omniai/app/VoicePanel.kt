@@ -71,7 +71,10 @@ internal class VoicePanel(
     private lateinit var surface: View
     private val orb = VoiceOrb(context)
     private val title = display("OMNIAI", 24f, Palette.text)
-    private val status = display("Dis une commande Android.", 15f, Palette.muted).apply { maxLines = 7 }
+    private val status = display("Dis une commande Android.", 15f, Palette.muted).apply {
+        maxLines = Int.MAX_VALUE
+        setTextIsSelectable(true)
+    }
     private val indicator = display("", 13f, Palette.cyan).apply { visibility = GONE }
     private var liveButton: Button? = null
     private val utterance = display("", 15f, Palette.text)
@@ -165,10 +168,8 @@ internal class VoicePanel(
                         }
                     }
                     else -> {
-                        generation++
-                        handler.removeCallbacksAndMessages(null)
-                        releaseRecognizer()
-                        orb.listening(false)
+                        pauseForMedia()
+                        active = true
                         wakeConsent = true
                         wakeButton?.text = "Autoriser le micro local · 30 s"
                         status.text = "Le micro local attend le mot d’activation pendant 30 secondes, panneau ouvert."
@@ -248,6 +249,7 @@ internal class VoicePanel(
 
     fun pauseForMedia() {
         cancelScreen?.invoke()
+        resetWake()
         handsFree = false
         generation++
         handler.removeCallbacksAndMessages(null)
@@ -331,13 +333,13 @@ internal class VoicePanel(
             }
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() {
-                if (id == generation && !wakeMode) {
+                if (id == generation && currentRecognizer === recognizer && !wakeMode) {
                     phase.text = "TRANSCRIPTION"
                     status.text = "Fin de phrase détectée…"
                 }
             }
             override fun onError(error: Int) {
-                if (!active || id != generation) return
+                if (!active || id != generation || currentRecognizer !== recognizer) return
                 releaseRecognizer()
                 orb.listening(false)
                 if (wakeMode) {
@@ -362,7 +364,7 @@ internal class VoicePanel(
                 }
             }
             override fun onResults(results: Bundle?) {
-                if (!active || id != generation) return
+                if (!active || id != generation || currentRecognizer !== recognizer) return
                 val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 val heard = if (wakeMode) alternatives.take(3).firstOrNull { wakeCommand(it) != null }
                     else alternatives.firstOrNull()
@@ -380,13 +382,18 @@ internal class VoicePanel(
                 } else if (heard.isNullOrBlank()) {
                     phase.text = "EN PAUSE"
                     status.text = "Je n’ai pas compris. Touche Micro pour reprendre."
+                    if (handsFree && ++quietRetries <= 2) resumeListening(id)
                 } else {
                     quietRetries = 0
-                    execute(wakeCommand(heard)?.takeIf { it.isNotBlank() } ?: heard)
+                    val request = wakeCommand(heard)
+                    if (request != null && request.isBlank()) {
+                        status.text = "Je t’écoute. Quelle est ta demande ?"
+                        resumeListening(id)
+                    } else execute(request ?: heard)
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                if (active && id == generation && !wakeMode) {
+                if (active && id == generation && currentRecognizer === recognizer && !wakeMode) {
                     utterance.text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty().take(180)
                 }
@@ -411,8 +418,10 @@ internal class VoicePanel(
     private fun retryWake(id: Int) {
         status.text = "En attente de « Hey OMNIAI »…"
         handler.postDelayed({
-            if (id == generation && active && isShown && wakeUntil > SystemClock.elapsedRealtime() &&
+            if (id != generation) return@postDelayed
+            if (active && isShown && wakeUntil > SystemClock.elapsedRealtime() &&
                 !isDeviceLocked(context)) listen(wake = true)
+            else endWake("Écoute terminée.")
         }, 450)
     }
 
@@ -426,6 +435,7 @@ internal class VoicePanel(
 
     private fun endWake(message: String) {
         generation++
+        handsFree = false
         handler.removeCallbacksAndMessages(null)
         releaseRecognizer()
         resetWake()
