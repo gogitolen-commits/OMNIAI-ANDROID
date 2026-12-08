@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ImageStudioTest {
+    @Test fun portraitMaskPreservesOriginalColorAndControlsTransparency() {
+        val red = 0xffff0000.toInt()
+        assertEquals(red, blendPortraitPixel(red, 1f, null))
+        assertEquals(0x00ff0000, blendPortraitPixel(red, 0f, null))
+        assertEquals(0x80ff0000.toInt(), blendPortraitPixel(red, .5f, null))
+        assertEquals(0xffffffff.toInt(), blendPortraitPixel(red, 0f, 0xffffffff.toInt()))
+        assertEquals(0xffff7f7f.toInt(), blendPortraitPixel(red, .5f, 0xffffffff.toInt()))
+        assertEquals(0x00ff0000, blendPortraitPixel(red, Float.NaN, null))
+    }
+
     @Test fun templatesRemainBoundedAndDeterministic() {
         for (theme in ArtTheme.values()) for (palette in ArtPalette.values()) {
             val scene = templateScene(theme, palette, 42L)
