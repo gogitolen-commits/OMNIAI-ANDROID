@@ -543,7 +543,13 @@ internal class VoicePanel(
             return
         }
         val normalized = VoiceCommands.normalize(phrase)
-        if (visualFile == null && LiveScreenState.running && isScreenRequest(normalized)) {
+        if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
+            context.stopService(Intent(context, LiveVisionService::class.java))
+            speak("Partage d’écran arrêté.")
+            return
+        }
+        val explicitVisual = normalized.startsWith("analyse visuellement") && screenQuestion != null
+        if (visualFile == null && LiveScreenState.running && !explicitVisual && isScreenRequest(normalized)) {
             val current = LiveScreenState.current()
             if (current == null) {
                 speak("Aucun texte récent accessible. Vérifie que l’application partagée est visible et n’affiche pas de contenu privé.")
