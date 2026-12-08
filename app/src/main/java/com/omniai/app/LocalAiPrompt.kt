@@ -69,6 +69,15 @@ internal fun modelActionPrompt(message: String): String {
 }
 
 // Deliberately narrow: do not replace substantive questions with canned answers.
+internal fun voiceTokenBudget(utterance: String): Int {
+    val text = VoiceCommands.normalize(utterance)
+    return when {
+        Regex("\\b(detaille|detail|developpe|etape par etape|explication complete|en profondeur)\\b").containsMatchIn(text) -> 256
+        Regex("\\b(resume|brievement|rapidement|en une phrase)\\b").containsMatchIn(text) -> 80
+        else -> 144
+    }
+}
+
 internal fun fastVoiceReply(utterance: String): String? = when (VoiceCommands.normalize(utterance)) {
     "bonjour", "salut", "yo", "bonsoir" -> "Bonjour ! Comment puis-je t’aider ?"
     "merci", "merci beaucoup" -> "Avec plaisir."
