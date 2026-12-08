@@ -7,6 +7,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalAiTest {
+    @Test fun modelProfilesKeepSeparateWeightsAndProjectors() {
+        val light = LocalModelProfile.LIGHT
+        val advanced = LocalModelProfile.ADVANCED
+        assertEquals(1_280_835_840L, advanced.modelBytes)
+        assertEquals(668_227_264L, advanced.projectorBytes)
+        assertTrue(advanced.modelUrl.contains("/" + advanced.revision + "/Qwen3.5-2B-Q4_K_M.gguf"))
+        assertTrue(advanced.projectorUrl.contains("/" + advanced.revision + "/mmproj-F16.gguf"))
+        assertTrue(advanced.stem != light.stem)
+        assertTrue(advanced.modelHash != light.modelHash)
+        assertTrue(advanced.projectorHash != light.projectorHash)
+    }
+
+    @Test fun advancedProfileRequiresMoreAvailableMemory() {
+        val advanced = LocalModelProfile.ADVANCED
+        val mib = 1024L * 1024
+        assertFalse(advanced.memoryAllows(1800 * mib, false, false))
+        assertTrue(advanced.memoryAllows(2000 * mib, false, false))
+        assertFalse(advanced.memoryAllows(2000 * mib, false, true))
+        assertTrue(advanced.memoryAllows(3000 * mib, false, true))
+        assertFalse(advanced.memoryAllows(4000 * mib, true, true))
+    }
+
     @Test fun promptKeepsRecentTurnsAndEscapesControlTokens() {
         val turns = (1..8).map { LocalAiTurn("user", "étape $it") } +
             LocalAiTurn("system", "unexpected role")
