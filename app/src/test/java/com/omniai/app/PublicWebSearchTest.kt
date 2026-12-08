@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PublicWebSearchTest {
+    @Test fun additionalProvidersHaveExplicitRoutes() {
+        assertEquals(PublicSource.NEWS, routePublicQuery("actualités du jour").source)
+        assertEquals(PublicSource.EUROPE_PMC, routePublicQuery("Europe PMC photosynthèse").source)
+        assertEquals(PublicSource.NASA, routePublicQuery("images NASA de Saturne").source)
+        assertEquals(PublicSource.FOOTBALL, routePublicQuery("classement de la Bundesliga").source)
+    }
+
+    @Test fun additionalParsersKeepTrustedLinks() {
+        val pmc = """{"resultList":{"result":[{"source":"MED","id":"12345","title":"Plant biology","pubYear":"2024"}]}}"""
+        assertEquals("Europe PMC", parseEuropePmc(pmc).single().provider)
+        val nasa = """{"collection":{"items":[{"data":[{"nasa_id":"PIA1234","title":"Saturne","description":"Anneaux","date_created":"2024-01-01"}]}]}}"""
+        assertEquals("NASA", parseNasa(nasa).single().provider)
+        val feed = """<rss><channel><item><title>Éducation dans le monde</title><link>https://news.un.org/fr/story/2026/12/123</link><pubDate>Tue, 08 Dec 2026</pubDate></item></channel></rss>"""
+        assertEquals("ONU Info", parseUnNews(feed).single().provider)
+        assertTrue(runCatching { parseUnNews("<!DOCTYPE rss><rss/>") }.isFailure)
+        assertTrue(parseLeagueTable("""[{"teamName":"Club A","points":30}]""", 2026).single().excerpt.contains("30 pts"))
+    }
+
     @Test fun publicSourcesRouteToRelevantProviders() {
         assertEquals(PublicSource.WEATHER, routePublicQuery("météo à Libreville").source)
         assertEquals("Libreville", routePublicQuery("météo à Libreville").term)
