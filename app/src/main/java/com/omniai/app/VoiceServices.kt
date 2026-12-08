@@ -393,6 +393,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 }
 
 class VoiceToolActivity : Activity() {
+    private var foreground = false
     private lateinit var panel: VoicePanel
     private val mediaWorker = Executors.newSingleThreadExecutor()
     private var photoOutput: java.io.File? = null
@@ -415,7 +416,10 @@ class VoiceToolActivity : Activity() {
             } else if (imagePath != null) {
                 panel.activate(listenNow = false)
                 val file = java.io.File(imagePath)
-                if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) panel.attachImage(file)
+                if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) {
+                    panel.attachImage(file)
+                    if (foreground && hasMicrophone(this)) panel.activate()
+                }
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
                 takePhoto()
@@ -426,6 +430,17 @@ class VoiceToolActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("camera_file", photoOutput?.absolutePath)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+    }
+
+    override fun onPause() {
+        foreground = false
+        panel.pauseForMedia()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -475,6 +490,7 @@ class VoiceToolActivity : Activity() {
                     localImage?.delete()
                     localImage = prepared
                     panel.attachImage(prepared)
+                    if (foreground && hasMicrophone(this)) panel.activate()
                 }
             }
         }
@@ -507,7 +523,7 @@ internal fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEE
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
 
 internal fun privateVoiceRecognizer(context: Context): SpeechRecognizer? =
     if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

@@ -637,6 +637,7 @@ class MainActivity : Activity() {
     }
 
     private fun showVisualTurns() {
+        if (assistantState.visualTurns.isNotEmpty()) label("Analyse locale : vérifie les petits détails et les chiffres sur l’image.")
         assistantState.visualTurns.forEach { (question, answer) ->
             label(question, strong = true)
             label(answer, selectable = true)
@@ -675,7 +676,7 @@ class MainActivity : Activity() {
         }
         if (sending) return
         draft = ""
-        val previous = assistantState.visualTurns.lastOrNull()?.let { "${it.first} : ${it.second}" }.orEmpty()
+        val previous = visualHistory(assistantState.visualTurns)
         assistantState.sending = true
         assistantState.generatingLocally = true
         assistantState.task = localAi.look(file, visionQuestion(question, previous)) { result ->
@@ -684,7 +685,7 @@ class MainActivity : Activity() {
             assistantState.task = null
             if (assistantState.image == file) {
                 assistantState.visualTurns.add(question to result.getOrElse {
-                    "La vision locale n’a pas pu analyser cette image."
+                    it.message ?: "La vision locale n’a pas pu analyser cette image."
                 })
                 if (assistantState.visualTurns.size > 8) assistantState.visualTurns.removeAt(0)
             }
@@ -764,7 +765,8 @@ class MainActivity : Activity() {
             } else searchWikipedia(chat, query, prefs.language)
             return
         }
-        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES))
+        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
+            prior.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content").orEmpty())
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
         val localReply = { localAssistantReply(message, recalled, prefs.language) }

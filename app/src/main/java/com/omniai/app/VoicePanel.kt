@@ -48,6 +48,7 @@ internal class VoicePanel(
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
     private var speechReady = false
+    private var speechUnavailable = false
     private var pendingSpeech: Pair<Int, String>? = null
     private var active = false
     private var handsFree = false
@@ -56,7 +57,7 @@ internal class VoicePanel(
     private var stopRecognizer: SpeechRecognizer? = null
     private var speaking = false
     private var visualFile: File? = null
-    private var visualPrevious = ""
+    private val visualTurns = mutableListOf<Pair<String, String>>()
     private val voiceTurns = ArrayDeque<LocalAiTurn>()
     private val phase = display("PRÊT", 13f, Palette.cyan).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -192,6 +193,7 @@ internal class VoicePanel(
     fun activate(listenNow: Boolean = true) {
         if (!isAttachedToWindow) return
         active = true
+        prepareSpeech()
         if (listenNow) {
             handsFree = true
             quietRetries = 0
@@ -211,7 +213,7 @@ internal class VoicePanel(
         pauseForMedia()
         active = false
         voiceTurns.clear()
-        visualPrevious = ""
+        visualTurns.clear()
         resetWake()
         clearProposal()
         localGeneration?.cancel()
@@ -229,13 +231,14 @@ internal class VoicePanel(
         speech?.shutdown()
         speech = null
         speechReady = false
+        speechUnavailable = false
         orb.listening(false)
         phase.text = "PRÊT"
     }
 
     fun attachImage(file: File?) {
         visualFile = file
-        visualPrevious = ""
+        visualTurns.clear()
         active = true
         if (file != null) {
             status.text = if (app.localAi.visionReady) "Image jointe. Touche Micro ou écris ta question."
@@ -253,6 +256,7 @@ internal class VoicePanel(
         stopInterruption()
         releaseRecognizer()
         speaking = false
+        pendingSpeech = null
         speech?.stop()
         orb.listening(false)
         phase.text = "EN PAUSE"
@@ -342,7 +346,7 @@ internal class VoicePanel(
                     return
                 }
                 phase.text = "EN PAUSE"
-                if (handsFree && ++quietRetries <= 1 &&
+                if (handsFree && ++quietRetries <= 2 &&
                     (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                     resumeListening(id)
                     return
@@ -359,7 +363,9 @@ internal class VoicePanel(
             }
             override fun onResults(results: Bundle?) {
                 if (!active || id != generation) return
-                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val heard = if (wakeMode) alternatives.take(3).firstOrNull { wakeCommand(it) != null }
+                    else alternatives.firstOrNull()
                 releaseRecognizer()
                 orb.listening(false)
                 if (wakeMode) {
@@ -447,6 +453,7 @@ internal class VoicePanel(
         orb.listening(false)
         speech?.stop()
         phase.text = "RÉFLEXION"
+        orb.working()
         utterance.text = phrase.take(160)
         val early = VoiceCommands.parse(phrase)
         if (early?.firstOrNull() == VoiceCommand.Stop) {
@@ -457,17 +464,21 @@ internal class VoicePanel(
             speak("Ouvre l’assistant depuis l’application à analyser avec le geste Android.")
             return
         }
-        if (visualFile != null && !isScreenRequest(VoiceCommands.normalize(phrase)) && early == null) {
+        if (visualFile != null && early == null) {
             if (!app.localAi.visionReady) {
                 speak("La vision locale n’est pas installée. Active-la depuis le chat.")
                 return
             }
             val file = visualFile ?: return
-            localGeneration = app.localAi.look(file, visionQuestion(phrase, visualPrevious)) { result ->
+            status.text = "Analyse locale · les détails incertains doivent être vérifiés."
+            localGeneration = app.localAi.look(file, visionQuestion(phrase, visualHistory(visualTurns))) { result ->
                 if (!active || id != generation || isDeviceLocked(context)) return@look
                 localGeneration = null
-                val answer = result.getOrElse { "La vision locale n’a pas pu analyser cette image." }
-                if (result.isSuccess) visualPrevious = "$phrase : $answer"
+                val answer = result.getOrElse { it.message ?: "La vision locale n’a pas pu analyser cette image." }
+                if (result.isSuccess) {
+                    visualTurns.add(phrase to answer)
+                    while (visualTurns.size > 3) visualTurns.removeAt(0)
+                }
                 speak(answer)
             }
             return
@@ -584,7 +595,8 @@ internal class VoicePanel(
         val cloud = app.cloud
         val owner = cloud.owner
         val memories = if (cloud.settings(owner).memory) {
-            MemoryRecall.relevant(phrase, cloud.data.list(owner, CloudTable.MEMORIES))
+            MemoryRecall.relevant(phrase, cloud.data.list(owner, CloudTable.MEMORIES),
+                voiceTurns.lastOrNull { it.role == "user" }?.content.orEmpty())
                 .map { it.data.optString("content") }
         } else emptyList()
         localGeneration = app.localAi.generate(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), 112) { result ->
@@ -628,18 +640,31 @@ internal class VoicePanel(
     private fun speak(text: String) {
         status.text = text
         phase.text = "RÉPONSE"
+        orb.working()
         pendingSpeech = generation to text
-        if (speechReady) {
+        if (speechUnavailable) {
+            pendingSpeech = null
+            phase.text = "RÉPONSE ÉCRITE · VOIX INDISPONIBLE"
+            resumeListening(generation)
+        } else if (speechReady) {
             playPendingSpeech()
-        } else if (speech == null) {
+        } else prepareSpeech()
+    }
+
+    private fun prepareSpeech() {
+        if (speech == null) {
             speech = TextToSpeech(context) { result ->
                 handler.post {
                     if (active && speech != null) {
                         speechReady = result == TextToSpeech.SUCCESS
+                        speechUnavailable = !speechReady
                         if (speechReady) {
                             installSpeechListener()
                             playPendingSpeech()
-                        } else resumeListening(generation)
+                        } else if (pendingSpeech != null) {
+                            pendingSpeech = null
+                            resumeListening(generation)
+                        }
                     }
                 }
             }
@@ -662,8 +687,8 @@ internal class VoicePanel(
             phase.text = "RÉPONSE ÉCRITE"
             return resumeListening(id)
         }
-        engine.setSpeechRate(0.96f)
-        speaking = engine.speak(message.take(TextToSpeech.getMaxSpeechInputLength()),
+        engine.setSpeechRate(1.0f)
+        speaking = engine.speak(frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength()),
             TextToSpeech.QUEUE_FLUSH, null, "omniai-$id") == TextToSpeech.SUCCESS
         if (!speaking) resumeListening(id)
     }
@@ -691,17 +716,19 @@ internal class VoicePanel(
     }
 
     private fun resumeListening(id: Int) {
+        orb.listening(false)
         if (!handsFree || proposedAction != null) return
         handler.postDelayed({
             if (active && id == generation && handsFree && isShown && !isDeviceLocked(context)) listen()
-        }, 330)
+        }, 220)
     }
 
     private fun monitorInterruption(id: Int) {
-        if (!handsFree || !active || !hasMicrophone(context) || isDeviceLocked(context)) return
+        if (!handsFree || !active || !speaking || id != generation || stopRecognizer != null ||
+            !isShown || !hasMicrophone(context) || isDeviceLocked(context)) return
         val mic = runCatching { privateVoiceRecognizer(context) }.getOrNull() ?: return
         stopRecognizer = mic
-        val answerSpoken = VoiceCommands.normalize(status.text.toString())
+        val answerSpoken = frenchSpeechText(status.text.toString())
         mic.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (stopRecognizer === mic && id == generation) phase.text = "RÉPONSE · MICRO LOCAL"
@@ -712,19 +739,31 @@ internal class VoicePanel(
             override fun onEndOfSpeech() = Unit
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
             override fun onError(error: Int) {
-                if (stopRecognizer === mic) stopInterruption()
+                if (stopRecognizer !== mic) return
+                stopInterruption()
+                phase.text = "RÉPONSE"
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    handler.postDelayed({ monitorInterruption(id) }, 350)
             }
-            override fun onPartialResults(results: Bundle?) = interrupt(results)
-            override fun onResults(results: Bundle?) = interrupt(results)
-            private fun interrupt(results: Bundle?) {
+            override fun onPartialResults(results: Bundle?) = interrupt(results, false)
+            override fun onResults(results: Bundle?) = interrupt(results, true)
+            private fun interrupt(results: Bundle?, final: Boolean) {
                 if (!active || !speaking || id != generation || stopRecognizer !== mic) return
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (!isVoiceInterruption(heard, answerSpoken)) return
+                val next = interruptionRequest(heard, answerSpoken, final)
+                if (next == null) {
+                    if (final) {
+                        stopInterruption()
+                        phase.text = "RÉPONSE"
+                        handler.postDelayed({ monitorInterruption(id) }, 350)
+                    }
+                    return
+                }
                 speaking = false
                 speech?.stop()
                 stopInterruption()
                 status.text = "Réponse interrompue."
-                resumeListening(id)
+                if (final && !next.isNullOrBlank()) execute(next) else resumeListening(id)
             }
         })
         runCatching { mic.startListening(recognitionIntent()) }.onFailure { stopInterruption() }
@@ -780,6 +819,25 @@ private class VoiceOrb(context: Context) : View(context) {
     private var animation: ValueAnimator? = null
     private var pulse = 0f
     private var rms = 0f
+    private var fillShader: Shader? = null
+    private var ringShader: Shader? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val x = w / 2f
+        val y = h / 2f
+        val radius = minOf(x, y) * .55f
+        if (radius <= 0) return
+        fillShader = RadialGradient(x - radius * .45f, y - radius * .5f, radius * 1.85f,
+            intArrayOf(0xff275177.toInt(), 0xff261754.toInt(), 0xff361575.toInt()), null, Shader.TileMode.CLAMP)
+        ringShader = android.graphics.LinearGradient(x - radius, y, x + radius, y,
+            Palette.cyan, Palette.accent, Shader.TileMode.CLAMP)
+    }
+
+    fun working() {
+        listening(true)
+        animation?.duration = 1800
+    }
 
     fun level(value: Float) {
         rms = ((value + 2f) / 12f).coerceIn(0f, 1f)
@@ -789,7 +847,8 @@ private class VoiceOrb(context: Context) : View(context) {
     fun listening(enabled: Boolean) {
         animation?.cancel()
         animation = null
-        if (enabled && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())) {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        if (enabled && !power.isPowerSaveMode && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())) {
             animation = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 900
                 repeatCount = ValueAnimator.INFINITE
@@ -814,13 +873,11 @@ private class VoiceOrb(context: Context) : View(context) {
         val radius = minOf(x, y) * (0.55f + pulse * 0.025f + rms * 0.045f)
         paint.alpha = 255
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(x - radius * .45f, y - radius * .5f, radius * 1.85f,
-            intArrayOf(0xff275177.toInt(), 0xff261754.toInt(), 0xff361575.toInt()), null, Shader.TileMode.CLAMP)
+        paint.shader = fillShader
         canvas.drawCircle(x, y, radius, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density * 1.4f
-        paint.shader = android.graphics.LinearGradient(x - radius, y, x + radius, y,
-            Palette.cyan, Palette.accent, Shader.TileMode.CLAMP)
+        paint.shader = ringShader
         for (ring in 0..3) {
             paint.alpha = if (ring == 0) 255 else (78 - ring * 13 + pulse * 20).toInt()
             canvas.drawCircle(x, y, radius * (1 + ring * .2f), paint)

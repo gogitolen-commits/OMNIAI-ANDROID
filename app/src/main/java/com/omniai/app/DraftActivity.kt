@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.widget.addTextChangedListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,6 +29,8 @@ class DraftActivity : Activity() {
     private var mic: SpeechRecognizer? = null
     private var rewrite: AssistantOperation? = null
     private lateinit var activityStatus: TextView
+    private lateinit var recipientLabel: TextView
+    private val edits = ArrayDeque<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,24 +61,26 @@ class DraftActivity : Activity() {
         })
         val spoken = intent.getStringExtra("recipient").orEmpty()
         val number = verifiedPhone(spoken)
-        if (spoken.isNotBlank() && number == null) {
-            panel.addView(TextView(this).apply {
-                this.text = getString(R.string.voice_recipient_heard, spoken)
+        recipientLabel = TextView(this).apply {
+                this.text = if (spoken.isNotBlank() && number == null) getString(R.string.voice_recipient_heard, spoken)
+                    else "Choisis le destinataire du brouillon."
                 textSize = 16f
                 setTextColor(Palette.muted)
                 setPadding(0, 0, 0, dp(8))
-            })
         }
+        panel.addView(recipientLabel)
         phone = field("Numéro de téléphone", InputType.TYPE_CLASS_PHONE, 30).apply {
             setText(number)
         }
+        phone.addTextChangedListener { recipientLabel.text = "Destinataire : vérifie le numéro saisi." }
         panel.addView(phone)
         addButton(panel, "Choisir dans les contacts") { pickPhone() }
         if (channel != "call") {
             text = field("Texte du message", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 2000)
                 .apply { setText(intent.getStringExtra("draft").orEmpty()) }
                 .also { panel.addView(it) }
-            addButton(panel, "Remplacer le texte par la voix") { dictate() }
+            addButton(panel, "Corriger à la voix") { dictate() }
+            addButton(panel, "Annuler la dernière correction") { undoEdit() }
             addButton(panel, "Reformuler sur cet appareil") { reformulate() }
         }
         addButton(panel, when (channel) {
@@ -151,7 +156,7 @@ class DraftActivity : Activity() {
             return
         }
         mic = current
-        activityStatus.text = "● Micro local actif · dicte le texte corrigé"
+        activityStatus.text = "● Micro local actif · dis « remplace … par … », « ajoute … » ou dicte le message complet"
         current.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
@@ -170,7 +175,11 @@ class DraftActivity : Activity() {
                 if (mic !== current) return
                 val replacement = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 stopDictation()
-                if (!replacement.isNullOrBlank()) text?.setText(replacement)
+                if (!replacement.isNullOrBlank()) when (val edit = editDictatedDraft(text?.text?.toString().orEmpty(), replacement)) {
+                    is DraftEdit.Text -> applyEdit(edit.value)
+                    DraftEdit.Undo -> undoEdit()
+                    is DraftEdit.Clarify -> activityStatus.text = edit.reason
+                }
             }
         })
         runCatching { current.startListening(recognitionIntent()) }.onFailure { stopDictation() }
@@ -182,6 +191,20 @@ class DraftActivity : Activity() {
         previous?.cancel()
         previous?.destroy()
         activityStatus.text = ""
+    }
+
+    private fun applyEdit(value: String) {
+        val original = text?.text?.toString().orEmpty()
+        if (original == value) return
+        edits.addLast(original)
+        while (edits.size > 5) edits.removeFirst()
+        text?.setText(value)
+        activityStatus.text = "Brouillon corrigé. Vérifie le texte avant l’envoi."
+    }
+
+    private fun undoEdit() {
+        if (edits.isNotEmpty()) text?.setText(edits.removeLast())
+        else activityStatus.text = "Aucune correction à annuler."
     }
 
     private fun reformulate() {
@@ -201,7 +224,10 @@ class DraftActivity : Activity() {
                 AlertDialog.Builder(this).setTitle("Reformulation proposée")
                     .setMessage(proposal.take(2000))
                     .setNegativeButton("Garder mon texte", null)
-                    .setPositiveButton("Utiliser") { _, _ -> text?.setText(proposal.take(2000)) }
+                    .setPositiveButton("Utiliser") { _, _ ->
+                        if (text?.text?.toString() == original) applyEdit(proposal.take(2000))
+                        else notice("Le brouillon a changé. Relance la reformulation pour conserver tes corrections.")
+                    }
                     .show()
             }.onFailure { notice("La reformulation a échoué. Ton brouillon est disponible.") }
         }
@@ -222,14 +248,17 @@ class DraftActivity : Activity() {
             val column = ContactsContract.CommonDataKinds.Phone.NUMBER
             val normalized = ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER
             val selected = try {
-                contentResolver.query(uri, arrayOf(column, normalized), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(1)?.takeIf { number -> number.startsWith("+") } ?: it.getString(0)
+                contentResolver.query(uri, arrayOf(column, normalized, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) (it.getString(1)?.takeIf { number -> number.startsWith("+") } ?: it.getString(0)) to it.getString(2)
                     else null
                 }
             } catch (_: RuntimeException) {
                 null
             }
-            if (selected != null) phone.setText(selected)
+            if (selected != null) {
+                phone.setText(selected.first)
+                recipientLabel.text = "Contact choisi : ${selected.second.orEmpty()} · ${selected.first}"
+            }
             else notice("Android n’a pas transmis le numéro sélectionné.")
         }
     }

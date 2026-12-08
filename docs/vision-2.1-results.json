@@ -1,0 +1,76 @@
+{
+  "method": "Synthetic host-only raw model comparison; Tesseract OCR; not Android device tests. Guard logic verified separately by Kotlin unit tests.",
+  "baseline": [
+    {
+      "case": "graph",
+      "version": "2.0",
+      "seconds": 29.89,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "answer": "La catégorie B a le plus de ventes et elle est à 27.",
+      "expected_terms_present": true,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": "Ventes (unités)\n\n27"
+    },
+    {
+      "case": "interface",
+      "version": "2.0",
+      "seconds": 11.04,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "answer": "Le bouton qui conserve mes modifications est **Annuler**.",
+      "expected_terms_present": false,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": "Modifier le document\n\nProjet de sciences\n\ni.\n\n=\n\nAnnuler"
+    },
+    {
+      "case": "shapes",
+      "version": "2.0",
+      "seconds": 11.46,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "answer": "Le texte de l'image est : \"Décris les deux formes et leur couleur.\"\n\nLes deux formes sont :\n- Un carré bleu.\n- Un cercle orange.",
+      "expected_terms_present": true,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": ""
+    }
+  ],
+  "final_raw_model": [
+    {
+      "case": "graph",
+      "version": "2.1",
+      "seconds": 30.95,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "raw_model_answer": "La catégorie B a le plus de ventes avec 27 unités.",
+      "android_guards_exercised": false,
+      "expected_terms_present": true,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": "Ventes (unités)\n\n27"
+    },
+    {
+      "case": "interface",
+      "version": "2.1",
+      "seconds": 32.19,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "raw_model_answer": "Le bouton \"Annuler\" conserve mes modifications.",
+      "android_guards_exercised": false,
+      "expected_terms_present": false,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": "Modifier le document\n\nProjet de sciences\n\ni.\n\n=\n\nAnnuler"
+    },
+    {
+      "case": "shapes",
+      "version": "2.1",
+      "seconds": 18.16,
+      "peak_process_mib": 1089,
+      "exit": 0,
+      "raw_model_answer": "Les deux formes sont un carré bleu et une forme ronde orange.",
+      "android_guards_exercised": false,
+      "expected_terms_present": true,
+      "ocr_engine": "Tesseract (host only, Android uses ML Kit)",
+      "ocr": ""
+    }
+  ]
+}

@@ -27,11 +27,11 @@ internal object VoiceCommands {
         "^(?:(?:pr[ée]pare|[ée]cris|envoie|compose)\\s+(?:moi\\s+)?)?(?:un\\s+)?(?:message\\s+(?:(?:sur|via)\\s+)?)?(whats\\s*app|sms)\\b(.*)$",
         RegexOption.IGNORE_CASE
     )
-    private val bodySeparator = Regex("\\s+(?:en disant|disant|avec (?:le texte|comme texte)|message)\\s+|\\s*:\\s*", RegexOption.IGNORE_CASE)
+    private val bodySeparator = Regex("\\s+(?:pour lui dire que|en disant|disant|avec (?:le texte|comme texte)|message|que)\\s+|\\s*:\\s*", RegexOption.IGNORE_CASE)
     private val recipientPrefix = Regex("^\\s*(?:[àa]|pour)\\s+", RegexOption.IGNORE_CASE)
     private val messageWithChannel = Regex(
-        "^(?:dis|[ée]cris|r[ée]dige(?: un message)?|pr[ée]pare (?:un )?message|r[ée]ponds|envoie (?:un )?message)\\s+(?:[àa]|pour)\\s+(.+?)\\s+(?:sur|via|par)\\s+" +
-            "(whats\\s*app|sms)(?:\\s*:\\s*|\\s+(?:en disant|disant|avec le texte|que)\\s+)(.*)$",
+        "^(?:dis|[ée]cris(?: un message)?|r[ée]dige(?: un message)?|pr[ée]pare (?:un )?message|r[ée]ponds|envoie(?: (?:un )?message)?)\\s+(?:[àa]|pour)\\s+(.+?)\\s+(?:sur|via|par)\\s+" +
+            "(whats\\s*app|sms)(?:\\s*:\\s*|\\s+(?:pour lui dire que|en disant|disant|avec le texte|que)\\s+)(.*)$",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val timePattern = Regex("\\b(?:a|vers)\\s+([0-9]{1,2}|[a-z-]+)(?:\\s*(?:h(?:eures?)?|:)\\s*([0-9]{1,2}|[a-z-]+)?)?(?=\\s|$)")
