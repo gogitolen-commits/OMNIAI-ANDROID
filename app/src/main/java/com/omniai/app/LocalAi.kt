@@ -54,6 +54,11 @@ internal fun chooseInferenceProfile(
     return candidates.firstOrNull { installed(it) && it.memoryAllows(available, lowMemory, vision) }
 }
 
+internal fun recommendLocalProfile(available: Long, lowMemory: Boolean, vision: Boolean): LocalModelProfile? =
+    listOf(LocalModelProfile.ADVANCED, LocalModelProfile.LIGHT).firstOrNull {
+        it.memoryAllows(available, lowMemory, vision)
+    }
+
 internal class LocalAi(context: Context) {
     private val memory = context.getSystemService(android.app.ActivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -165,9 +170,7 @@ internal class LocalAi(context: Context) {
 
     fun recommendedProfile(vision: Boolean = false): LocalModelProfile? {
         val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
-        return listOf(LocalModelProfile.ADVANCED, LocalModelProfile.LIGHT).firstOrNull {
-            it.memoryAllows(available.availMem, available.lowMemory, vision)
-        }
+        return recommendLocalProfile(available.availMem, available.lowMemory, vision)
     }
 
     // OCR does not require the language model or the vision projector.
