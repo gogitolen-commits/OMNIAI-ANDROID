@@ -12,6 +12,11 @@ on:
         required: true
         type: string
 
+      artifact_commit:
+        description: 'Optionnel : SHA complet du commit temporaire contenant seulement l’APK signé et SHA256SUMS'
+        required: false
+        type: string
+
 permissions:
   contents: write
   actions: read
@@ -32,6 +37,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           BUILD_RUN: ${{ inputs.run_id }}
+          ARTIFACT_COMMIT: ${{ inputs.artifact_commit }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,13 +58,24 @@ jobs:
           version = tag[1:].removesuffix('-preview')
           apk = f'OMNIAI-Android-{version}-arm64.apk'
           assets = {asset['name'] for asset in release['assets']}
-          assert apk in assets and 'SHA256SUMS' in assets, 'Fichiers signés absents du brouillon'
+          artifact = os.environ['ARTIFACT_COMMIT']
+          if artifact:
+              assert re.fullmatch(r'[0-9a-f]{40}', artifact), 'SHA complet requis pour les fichiers signés'
+          else:
+              assert apk in assets and 'SHA256SUMS' in assets, 'Fichiers signés absents du brouillon'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write(f"sha={run['head_sha']}\nversion={version}\napk={apk}\n")
           PY
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - name: Récupérer les fichiers signés temporaires
+        if: inputs.artifact_commit != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.artifact_commit }}
+          path: release-input
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -74,11 +91,18 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           APK_NAME: ${{ steps.source.outputs.apk }}
           EXPECTED_VERSION: ${{ steps.source.outputs.version }}
+          ARTIFACT_COMMIT: ${{ inputs.artifact_commit }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir dist
-          gh release download "$RELEASE_TAG" --pattern "$APK_NAME" --pattern SHA256SUMS --dir dist
+          if [ -n "$ARTIFACT_COMMIT" ]; then
+            test ! -L "release-input/$APK_NAME"
+            test ! -L release-input/SHA256SUMS
+            cp "release-input/$APK_NAME" release-input/SHA256SUMS dist/
+          else
+            gh release download "$RELEASE_TAG" --pattern "$APK_NAME" --pattern SHA256SUMS --dir dist
+          fi
           export APK="dist/$APK_NAME"
           python3 - <<'PY'
           import hashlib, os, pathlib, re
@@ -102,4 +126,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          ARTIFACT_COMMIT: ${{ inputs.artifact_commit }}
+          APK_NAME: ${{ steps.source.outputs.apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$ARTIFACT_COMMIT" ]; then
+            gh release upload "$RELEASE_TAG" "dist/$APK_NAME" dist/SHA256SUMS
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
