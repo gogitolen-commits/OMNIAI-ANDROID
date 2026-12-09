@@ -917,7 +917,7 @@ class MainActivity : Activity() {
         assistantState.sending = true
         assistantState.generatingLocally = true
         render(bottom = true)
-        assistantState.task = localAi.generate(localAiPrompt(message, turns, memories, language), 192) { result ->
+        assistantState.task = localAi.generate(localAiPrompt(message, turns, memories, language), chatTokenBudget(message)) { result ->
             assistantState.task = null
             assistantState.generatingLocally = false
             assistantState.sending = false
