@@ -1194,7 +1194,10 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 24) {
             button("Ajouter le raccourci vocal aux réglages rapides") { addVoiceTile() }
         }
-        label("Geste Assistant ou raccourci : ouvre le vocal depuis une autre application. L’écoute Hey OMNIAI reste limitée au panneau visible ; aucun micro permanent.")
+        label("Geste Assistant ou raccourci : ouvre le vocal depuis une autre application. Le réveil local expérimental se limite à une session volontaire de cinq minutes.")
+        button("Configurer le réveil vocal local · expérimental") {
+            startActivity(Intent(this, WakeTrialActivity::class.java))
+        }
         rowButton("Autorisations OMNIAI", Icon.SETTINGS) {
             tab = "account"
             showPage("access")
