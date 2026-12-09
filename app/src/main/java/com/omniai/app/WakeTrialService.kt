@@ -42,6 +42,11 @@ class WakeTrialService : Service() {
         }
         if (!running.compareAndSet(false, true)) return START_NOT_STICKY
         createChannel()
+        if (!allowed()) {
+            running.set(false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         try {
             ServiceCompat.startForeground(this, LISTEN_ID, listeningNotification(),
                 if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
@@ -57,6 +62,8 @@ class WakeTrialService : Service() {
     private fun allowed(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
         NotificationManagerCompat.from(this).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 26 || getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE) &&
         getSystemService(PowerManager::class.java).isInteractive && !isDeviceLocked(this)
 
     @android.annotation.SuppressLint("MissingPermission")
