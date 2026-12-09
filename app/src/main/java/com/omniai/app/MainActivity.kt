@@ -467,7 +467,7 @@ class MainActivity : Activity() {
         val retryAt = if (lastIsUser || feedback?.retryAfterNotice == true) {
             messages.indexOfLast { it.data.optString("role") == "user" }
         } else -1
-        if (!sending && retryAt >= 0 && (localAi.ready || allowCloudReplies() || useAppsScript() ||
+        if (!sending && retryAt >= 0 && (localAi.canGenerate || allowCloudReplies() || useAppsScript() ||
                 KnowledgeSearch.query(messages[retryAt].data.optString("content")) != null)) {
             button("Demander une réponse au dernier message") {
                 sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt))
@@ -613,12 +613,12 @@ class MainActivity : Activity() {
         displayedModelState = modelState()
         val mode = when {
             localAi.isDownloading && assistantState.image != null -> localAi.status ?: "Téléchargement du modèle…"
-            assistantState.image != null && !localAi.visionReady -> "Activer la vision locale"
+            assistantState.image != null && !localAi.canLook -> "Activer la vision locale"
             generatingLocally -> "Chargement du modèle et génération sur l’appareil…"
             sending -> "Réponse en cours…"
             chat != null && chatFeedback?.conversation == chat.id -> chatFeedback?.message.orEmpty()
             useAppsScript() -> "Réponses via Google Apps Script"
-            localAi.ready -> "IA sur l’appareil"
+            localAi.canGenerate -> "IA sur l’appareil"
             owner == GUEST && localAi.supported -> "Installer le modèle IA local"
             owner == GUEST -> "Mode local · Ouvrir le compte"
             allowCloudReplies() -> "Réponses via Supabase"
@@ -629,7 +629,7 @@ class MainActivity : Activity() {
             if (!sending && localAi.supported) {
                 setTextColor(Palette.cyan)
                 setOnClickListener {
-                    if (assistantState.image != null && !localAi.visionReady && !localAi.isDownloading) sendVisual(assistantState.image!!, "")
+                    if (assistantState.image != null && !localAi.canLook && !localAi.isDownloading) sendVisual(assistantState.image!!, "")
                     else openLocalAi()
                 }
             } else if (!sending && owner == GUEST && !useAppsScript()) {
@@ -684,7 +684,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendVisual(file: java.io.File, question: String) {
-        if (!localAi.visionReady) {
+        if (!localAi.canLook) {
             confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
@@ -788,7 +788,7 @@ class MainActivity : Activity() {
         val recalled = memories.map { it.data.getString("content") }
         val localReply = { localAssistantReply(message, recalled, prefs.language) }
         val external = useAppsScript()
-        if (localAi.ready && !external) {
+        if (localAi.canGenerate && !external) {
             generateLocalReply(chat, message, prior, recalled, prefs.language)
             return
         }
@@ -925,6 +925,20 @@ class MainActivity : Activity() {
         label("IA locale", large = true)
         val chosen = localAi.profile
         label("Modèle actif : " + chosen.title, strong = true)
+        if (localAi.supported) {
+            label("RAM disponible maintenant : ${localAi.availableMemoryMiB()} Mio (estimation Android).")
+            val recommended = localAi.recommendedProfile()
+            val visionRecommended = localAi.recommendedProfile(vision = true)
+            label("Texte : " + (recommended?.title ?: "Mémoire actuellement insuffisante") +
+                " · Vision : " + (visionRecommended?.title ?: "Mémoire actuellement insuffisante"))
+            label("Ces indications changent selon les applications ouvertes. Elles ne garantissent pas la vitesse ni la précision.")
+            if (!localAi.ready && localAi.canGenerate) label("Le modèle léger installé reste utilisable en attendant le modèle choisi.")
+            if (!localAi.visionReady && localAi.canLook) label("La vision utilise le modèle léger installé si le modèle choisi n’est pas prêt.")
+            if (recommended != null && recommended != chosen) button("Choisir " + recommended.title + " pour le texte") {
+                if (localAi.selectProfile(recommended)) render()
+                else notice("Attends la fin du téléchargement.")
+            }
+        }
         label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
         localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
         localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
