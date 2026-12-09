@@ -20,6 +20,8 @@ def main():
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "com.android.alarm.permission.SET_ALARM",
         f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
@@ -28,11 +30,17 @@ def main():
     manifest = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
     forbidden = (
         "BIND_NOTIFICATION_LISTENER_SERVICE", "NotificationListenerService", "BIND_ACCESSIBILITY_SERVICE",
-        "AccessibilityService", "MediaProjection", "android.permission.SYSTEM_ALERT_WINDOW",
+        "AccessibilityService", "android.permission.SYSTEM_ALERT_WINDOW",
     )
     extras = [item for item in forbidden if item in manifest]
     if extras:
         sys.exit(f"Unexpected access in merged manifest: {extras}")
+    services = re.findall(r"E: service[^\n]*\n(.*?)(?=\n\s*E:|\Z)", manifest, re.DOTALL)
+    live = [s for s in services if 'com.omniai.app.LiveVisionService' in s]
+    if len(live) != 1 or not re.search(r'android:exported[^\n]*=\(type 0x12\)0x0', live[0]):
+        sys.exit("LiveVisionService must exist once and be non-exported.")
+    if not re.search(r'android:foregroundServiceType[^\n]*=\(type 0x11\)0x20', live[0]):
+        sys.exit("LiveVisionService must declare only mediaProjection foreground type.")
     print(f"Verified {len(actual)} permissions in {package} and no sensitive service bindings.")
 
 

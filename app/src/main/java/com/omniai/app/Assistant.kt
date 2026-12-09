@@ -178,10 +178,10 @@ internal object MemoryRecall {
         return key.isNotEmpty() && memories.any { it.id != excluding && fingerprint(it.data.optString("content")) == key }
     }
 
-    fun relevant(question: String, memories: List<LocalRow>): List<LocalRow> {
-        val wanted = words(question)
+    fun relevant(question: String, memories: List<LocalRow>, previousQuestion: String = ""): List<LocalRow> {
+        val wanted = words(memoryQuery(question, previousQuestion))
         if (wanted.isEmpty()) return emptyList()
-        val candidates = memories.distinctBy { fingerprint(it.data.optString("content")) }
+        val candidates = memories.filterNot { it.deleted }.distinctBy { fingerprint(it.data.optString("content")) }
             .map { it to words(it.data.optString("content")) }
         val frequency = candidates.flatMap { it.second }.groupingBy { it }.eachCount()
         val queryPhrases = fingerprint(question).split(" ").zipWithNext()

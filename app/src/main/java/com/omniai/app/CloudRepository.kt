@@ -18,7 +18,12 @@ import javax.net.ssl.SSLException
 
 internal class OmniaiApplication : Application() {
     val cloud by lazy { CloudRepository(this) }
-    val localAi by lazy { LocalAi(this) }
+    private val aiDelegate = lazy { LocalAi(this) }
+    val localAi by aiDelegate
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW && aiDelegate.isInitialized()) localAi.releaseResident()
+    }
 }
 
 internal class CloudSyncJob : JobService() {

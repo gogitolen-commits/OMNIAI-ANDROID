@@ -50,6 +50,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     private var pendingVision: VisionRequest? = null
     private var screenImage: java.io.File? = null
     private var sceneAnswer = ""
+    private var lastLiveSummary: String? = null
     private val refreshLoop = object : Runnable {
         override fun run() {
             if (!shown || !live) return
@@ -80,6 +81,12 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
             pendingVision?.let { finishVisionRequest(it) }
             screenGeneration?.cancel()
             screenGeneration = null
+        }, liveCapture = {
+            openFromSession(Intent(sessionContext, LiveVisionConsentActivity::class.java))
+            hide()
+        }, openImageStudio = {
+            openFromSession(Intent(sessionContext, ImageStudioActivity::class.java))
+            hide()
         }).also { panel = it }
     }
 
@@ -148,7 +155,11 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
                 waiting = null
                 callback?.invoke(value)
                 if (live && callback == null) {
-                    panel?.screenStatus(value?.answer("résume") ?: unavailable, true)
+                    val summary = value?.answer("résume") ?: unavailable
+                    if (summary != lastLiveSummary) {
+                        lastLiveSummary = summary
+                        panel?.screenStatus(summary, true)
+                    }
                 }
             }
         }
@@ -220,7 +231,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun answerScreenImage(file: java.io.File, question: String, reply: (String) -> Unit) {
         val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
-        if (!ai.visionReady) {
+        if (!ai.canLook) {
             reply("Installe la vision locale dans OMNIAI pour analyser une image d’écran.")
             return
         }
@@ -237,7 +248,8 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun askAboutScreen(question: String, reply: (String) -> Unit): Boolean {
         val query = VoiceCommands.normalize(question)
-        val visual = query.startsWith("regarde cet ecran") || query.startsWith("analyse visuellement")
+        val visionReady = (sessionContext.applicationContext as OmniaiApplication).localAi.canLook
+        val visual = isVisualScreenRequest(query, visionReady)
         val followUp = screenImage != null && Regex("\\b(image|capture|bouton|ecran)\\b").containsMatchIn(query)
         if (!visual && !followUp && !isScreenRequest(query)) return false
         pendingVision?.let { finishVisionRequest(it) }
@@ -253,7 +265,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
         if (visual) {
             val ai = (sessionContext.applicationContext as OmniaiApplication).localAi
-            if (!ai.visionReady) {
+            if (!ai.canLook) {
                 reply("Installe la vision locale dans OMNIAI. Tu peux encore demander une analyse du texte de l’écran.")
                 return true
             }
@@ -312,7 +324,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }
         val model = (sessionContext.applicationContext as OmniaiApplication).localAi
         val fallback = report.answer(question)
-        if (!model.ready || query.startsWith("ou ") || query.startsWith("comment ")) {
+        if (!model.canGenerate || query.startsWith("ou ") || query.startsWith("comment ")) {
             reply(fallback)
             return
         }
@@ -333,6 +345,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
             return false
         }
         live = true
+        lastLiveSummary = null
         remaining = 30
         panel?.screenStatus("Analyse du texte Android en direct.", true)
         main.post(refreshLoop)
@@ -341,6 +354,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun stopLive() {
         live = false
+        lastLiveSummary = null
         main.removeCallbacks(refreshLoop)
         revision++
         report = null
@@ -369,6 +383,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 
     private fun clearLocalState() {
         live = false
+        lastLiveSummary = null
         revision++
         main.removeCallbacksAndMessages(null)
         waiting = null
@@ -393,19 +408,31 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
 }
 
 class VoiceToolActivity : Activity() {
+    private var foreground = false
     private lateinit var panel: VoicePanel
     private val mediaWorker = Executors.newSingleThreadExecutor()
     private var photoOutput: java.io.File? = null
     private var localImage: java.io.File? = null
     private var mediaGeneration = 0
+    private var resumeImageVoice = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         photoOutput = savedInstanceState?.getString("camera_file")?.let { java.io.File(it) }
+        val voiceHome = intent.getBooleanExtra("voice_home", false)
         panel = VoicePanel(this, { startActivity(it) }, { finish() }, { askForMicrophone() },
-            camera = ::takePhoto, gallery = ::choosePhoto, immersive = true)
+            camera = ::takePhoto, gallery = ::choosePhoto, immersive = true,
+            voiceHome = voiceHome, openSettings = {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .putExtra("voice_preferences", true)
+                    .putExtra("return_to_voice", true))
+            }, liveCapture = {
+                startActivity(Intent(this, LiveVisionConsentActivity::class.java))
+            }, openImageStudio = {
+                startActivity(Intent(this, ImageStudioActivity::class.java))
+            })
         setContentView(panel)
         panel.post {
             val routine = intent.getStringExtra("routine_id")
@@ -415,17 +442,40 @@ class VoiceToolActivity : Activity() {
             } else if (imagePath != null) {
                 panel.activate(listenNow = false)
                 val file = java.io.File(imagePath)
-                if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) panel.attachImage(file)
+                if (file.parentFile == java.io.File(cacheDir, "vision") && file.isFile) {
+                    panel.attachImage(file)
+                    resumeVoiceForImage()
+                }
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
                 takePhoto()
-            } else panel.activate(listenNow = hasMicrophone(this) && savedInstanceState == null)
+            } else panel.activate(listenNow = !voiceHome && hasMicrophone(this) && savedInstanceState == null)
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("camera_file", photoOutput?.absolutePath)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        if (resumeImageVoice) resumeVoiceForImage()
+    }
+
+    private fun resumeVoiceForImage() {
+        resumeImageVoice = false
+        if (!hasMicrophone(this) || isDeviceLocked(this) || isFinishing || isDestroyed) return
+        if (foreground) panel.activate()
+        else resumeImageVoice = true
+    }
+
+    override fun onPause() {
+        foreground = false
+        resumeImageVoice = false
+        panel.pauseForMedia()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -442,12 +492,16 @@ class VoiceToolActivity : Activity() {
     }
 
     private fun takePhoto() {
+        mediaGeneration++
+        resumeImageVoice = false
         runCatching { takeChatPhoto(VOICE_CAMERA) }.onSuccess { photoOutput = it }.onFailure {
             panel.screenStatus("L’appareil photo est indisponible.", false)
         }
     }
 
     private fun choosePhoto() {
+        mediaGeneration++
+        resumeImageVoice = false
         runCatching { startActivityForResult(imagePicker(), VOICE_IMAGE) }.onFailure {
             panel.screenStatus("Le sélecteur d’images est indisponible.", false)
         }
@@ -460,6 +514,7 @@ class VoiceToolActivity : Activity() {
         val original = if (request == VOICE_CAMERA) photoOutput.also { photoOutput = null } else null
         if (result != RESULT_OK) {
             original?.delete()
+            panel.screenStatus("Sélection annulée. Touche Micro pour reprendre.", false)
             return
         }
         val uri = if (original != null) androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", original)
@@ -475,6 +530,8 @@ class VoiceToolActivity : Activity() {
                     localImage?.delete()
                     localImage = prepared
                     panel.attachImage(prepared)
+                    // Only resume automatically when returning directly from the picker.
+                    if (foreground) resumeVoiceForImage()
                 }
             }
         }
@@ -507,7 +564,7 @@ internal fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEE
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
 
 internal fun privateVoiceRecognizer(context: Context): SpeechRecognizer? =
     if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

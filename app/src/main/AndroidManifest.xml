@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -34,6 +36,9 @@
         android:label="OMNIAI"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -51,6 +56,9 @@
         <activity android:name=".DraftActivity" android:exported="false" />
         <activity android:name=".VoiceToolActivity" android:exported="false" android:theme="@style/VoiceToolTheme" />
         <activity android:name=".ScreenImageActivity" android:exported="false" />
+        <activity android:name=".ImageStudioActivity" android:exported="false" />
+        <activity android:name=".LiveVisionConsentActivity" android:exported="false" />
+        <service android:name=".LiveVisionService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service
             android:name=".OmniaiVoiceService"
             android:exported="true"

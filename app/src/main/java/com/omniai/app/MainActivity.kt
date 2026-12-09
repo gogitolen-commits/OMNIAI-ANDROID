@@ -47,7 +47,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     internal lateinit var panel: LinearLayout
     private lateinit var scroll: ScrollView
-    private var tab = "assistant"
+    private var tab = "account"
     private var allChats = false
     private var page = ""
     private var firstRun = false
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
     private val sending get() = assistantState.sending
     private val generatingLocally get() = assistantState.generatingLocally
     private var chatFeedback: ChatFeedback? = null
-    private var displayedModelState: Triple<Boolean, Boolean, String?>? = null
+    private var displayedModelState: List<Any?>? = null
     private var chatCount = 80
     private var speech: TextToSpeech? = null
     private var speechReady = false
@@ -109,7 +109,14 @@ class MainActivity : Activity() {
         }
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        tab = savedInstanceState?.getString("tab") ?: "assistant"
+        val settingsRequested = intent.getBooleanExtra("voice_settings", false) ||
+            intent.getBooleanExtra("voice_preferences", false) ||
+            intent.getBooleanExtra("open_routines", false)
+        if (savedInstanceState == null && !settingsRequested) {
+            openVoiceHome()
+            return
+        }
+        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("android", "account") } ?: "account"
         page = savedInstanceState?.getString("page").orEmpty()
         photoOutput = savedInstanceState?.getString("camera_file")?.let({ java.io.File(it) })
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
@@ -137,7 +144,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        main.post(observe)
+        if (!isFinishing) main.post(observe)
     }
 
     override fun onResume() {
@@ -195,8 +202,7 @@ class MainActivity : Activity() {
         } else if (tab == "assistant" && allChats) {
             allChats = false
             render()
-        } else if (tab != "assistant") switchTab("assistant")
-        else super.onBackPressed()
+        } else super.onBackPressed()
     }
 
     internal fun render(bottom: Boolean = false) {
@@ -274,7 +280,7 @@ class MainActivity : Activity() {
         setPadding(dp(3), dp(3), dp(3), dp(3))
         background = neonPanel(26)
         val sections = listOf(
-            Triple("assistant", "Assistant", Icon.CHAT),
+            Triple("assistant", "Vocal", Icon.MIC),
             Triple("android", "Android", Icon.ANDROID),
             Triple("account", "Compte", Icon.ACCOUNT)
         )
@@ -297,7 +303,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openVoiceHome() {
+        if (!intent.getBooleanExtra("return_to_voice", false)) {
+            startActivity(Intent(this, VoiceToolActivity::class.java).putExtra("voice_home", true))
+        }
+        finish()
+    }
+
     private fun switchTab(next: String) {
+        if (next == "assistant") {
+            openVoiceHome()
+            return
+        }
         draft = composer?.text?.toString() ?: draft
         tab = next
         page = ""
@@ -637,6 +654,7 @@ class MainActivity : Activity() {
     }
 
     private fun showVisualTurns() {
+        if (assistantState.visualTurns.isNotEmpty()) label("Analyse locale : vérifie les petits détails et les chiffres sur l’image.")
         assistantState.visualTurns.forEach { (question, answer) ->
             label(question, strong = true)
             label(answer, selectable = true)
@@ -667,7 +685,7 @@ class MainActivity : Activity() {
 
     private fun sendVisual(file: java.io.File, question: String) {
         if (!localAi.visionReady) {
-            confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) 205 else 738} Mo. Les images restent sur ton appareil.") {
+            confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
             }
@@ -675,7 +693,7 @@ class MainActivity : Activity() {
         }
         if (sending) return
         draft = ""
-        val previous = assistantState.visualTurns.lastOrNull()?.let { "${it.first} : ${it.second}" }.orEmpty()
+        val previous = visualHistory(assistantState.visualTurns)
         assistantState.sending = true
         assistantState.generatingLocally = true
         assistantState.task = localAi.look(file, visionQuestion(question, previous)) { result ->
@@ -684,7 +702,7 @@ class MainActivity : Activity() {
             assistantState.task = null
             if (assistantState.image == file) {
                 assistantState.visualTurns.add(question to result.getOrElse {
-                    "La vision locale n’a pas pu analyser cette image."
+                    it.message ?: "La vision locale n’a pas pu analyser cette image."
                 })
                 if (assistantState.visualTurns.size > 8) assistantState.visualTurns.removeAt(0)
             }
@@ -764,7 +782,8 @@ class MainActivity : Activity() {
             } else searchWikipedia(chat, query, prefs.language)
             return
         }
-        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES))
+        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
+            prior.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content").orEmpty())
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
         val localReply = { localAssistantReply(message, recalled, prefs.language) }
@@ -893,7 +912,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun modelState() = Triple(localAi.visionReady, localAi.isDownloading, localAi.status)
+    private fun modelState(): List<Any?> = listOf(localAi.profile, localAi.ready, localAi.visionReady, localAi.isDownloading, localAi.status)
 
     private fun openLocalAi() {
         draft = composer?.text?.toString() ?: draft
@@ -904,8 +923,23 @@ class MainActivity : Activity() {
     private fun localAiScreen() {
         displayedModelState = modelState()
         label("IA locale", large = true)
-        label(LocalAi.MODEL_NAME, strong = true)
-        label(LocalAi.MODEL_SIZE_MB.toString() + " Mo · Android 9 ou supérieur · ARM64")
+        val chosen = localAi.profile
+        label("Modèle actif : " + chosen.title, strong = true)
+        label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
+        localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
+        localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
+        LocalModelProfile.values().forEach { profile ->
+            val mode = if (profile == LocalModelProfile.LIGHT) "Léger" else "Avancé"
+            val installed = if (localAi.installed(profile)) " · installé" else ""
+            button("$mode · ${profile.title}$installed", primary = chosen == profile) {
+                if (localAi.selectProfile(profile)) render()
+                else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
+            }
+        }
+        label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
+        if (chosen == LocalModelProfile.ADVANCED) {
+            label("Le 2B peut améliorer les réponses mais demande plus de mémoire et peut être plus lent. Les seuils de RAM sont provisoires ; reviens au modèle léger si nécessaire.")
+        }
         if (!localAi.supported) {
             label("Le modèle de cette version est réservé aux appareils compatibles ARM64.")
             return
@@ -915,14 +949,14 @@ class MainActivity : Activity() {
             button("Interrompre le téléchargement") { localAi.cancelDownload() }
         } else if (localAi.ready) {
             label(if (localAi.visionReady) "Texte et vision installés." else "Moteur texte installé.")
-            if (!localAi.visionReady) button("Ajouter la vision · 205 Mo", primary = true) { localAi.download(vision = true) }
+            if (!localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
             button("Retirer le modèle") {
-                confirm("Retirer le modèle IA de cet appareil ?") { localAi.remove() }
+                confirm("Retirer ${chosen.title} de cet appareil ? L’autre modèle sera conservé.") { localAi.remove() }
             }
         } else {
             label(localAi.status ?: "Après le téléchargement, tu peux discuter hors ligne dans OMNIAI.")
-            button("Installer texte et vision · 738 Mo", primary = true) { localAi.download(vision = true) }
-            button("Installer le texte seul · 533 Mo") { localAi.download() }
+            button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            button("Installer le texte seul · ${chosen.modelMb} Mo") { localAi.download() }
         }
     }
 
@@ -1154,7 +1188,7 @@ class MainActivity : Activity() {
     private fun accessWelcome() {
         panel.addView(OmniaiMark(this), LinearLayout.LayoutParams(dp(64), dp(64)))
         label("Configurer OMNIAI", large = true)
-        label("Tu peux commencer par écrire. Android te demandera ton accord quand tu choisiras une fonction qui en a besoin.")
+        label("Tu peux utiliser OMNIAI à la voix. Android te demandera ton accord quand tu choisiras une fonction qui en a besoin.")
         button("Voir les autorisations", primary = true) { showPage("access") }
         button("Commencer sans configuration") { finishAccessGuide() }
     }

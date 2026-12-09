@@ -23,6 +23,37 @@ class VoiceCommandTest {
         assertEquals(listOf(VoiceCommand.Draft("call", "Maman")), VoiceCommands.parse("Appelle Maman"))
     }
 
+    @Test fun naturalMessageRequestsPrepareDrafts() {
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "Je serai en retard.")),
+            VoiceCommands.parse("OMNIAI, écris sur WhatsApp à Paul que Je serai en retard."))
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "")),
+            VoiceCommands.parse("Écris un message à Paul sur WhatsApp"))
+        assertEquals(listOf(VoiceCommand.Draft("whatsapp", "Paul", "Salut, puis ouvre Chrome !")),
+            VoiceCommands.parse("Sur WhatsApp écris à Paul : Salut, puis ouvre Chrome !"))
+        assertEquals(listOf(VoiceCommand.Draft("sms", "Sam", "Je suis arrivé")),
+            VoiceCommands.parse("Écris via SMS à Sam que Je suis arrivé"))
+    }
+
+    @Test fun imageTextRequestsAreExplicit() {
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Lis le texte visible sur cette image.")))
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Extrais le texte de la photo")))
+        assertTrue(isImageTextRequest(VoiceCommands.normalize("Lis ce qui est écrit")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Décris cette image")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Traduis le texte de la photo")))
+        assertFalse(isImageTextRequest(VoiceCommands.normalize("Lis les notifications")))
+    }
+
+    @Test fun naturalScreenRequestsUseVisionOnlyWhenAvailable() {
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Analyse mon écran"), true))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Décris cet écran"), true))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Que vois-tu sur mon écran ?"), true))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Analyse mon écran"), false))
+        assertTrue(isScreenRequest(VoiceCommands.normalize("Analyse mon écran")))
+        assertTrue(isVisualScreenRequest(VoiceCommands.normalize("Regarde cet écran"), false))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Traduis mon écran"), true))
+        assertFalse(isVisualScreenRequest(VoiceCommands.normalize("Ouvre WhatsApp"), true))
+    }
+
     @Test fun alarmsRemindersAndStopAreRecognized() {
         assertEquals(listOf(VoiceCommand.Alarm(VoiceTime(7, 30, true))),
             VoiceCommands.parse("Mets une alarme demain à sept heures trente"))

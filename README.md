@@ -2,19 +2,25 @@
 
 OMNIAI réunit l’assistant vocal Android, les raccourcis système, l’analyse locale et les conversations Supabase. Le projet conserve le paquet `com.omniai.app`.
 
-## Démarrer avec OMNIAI 2.0
+## Version 2.6.0 — préversion
 
-Dans le chat, joins une image, ouvre l’appareil photo ou lance l’analyse d’un document depuis les icônes sous la saisie. Avec le modèle visuel installé, pose plusieurs questions sur l’image jointe. Une image de chat, sa transcription visuelle et les échanges qui l’utilisent restent temporaires sur l’appareil. L’appareil photo et le sélecteur Android gèrent les accès. OMNIAI ne demande pas d’accès global à la caméra, aux contacts ni aux fichiers.
+Le panneau vocal est l'accueil. Cette version ajoute un moteur texte résident à durée limitée, les réponses vocales progressives, la synthèse de sources publiques et une analyse visuelle sur demande de l'image récente de Vision Live. Les outils Android, le studio, les comptes et Supabase sont conservés. [Tests, provenance et limites réelles](docs/OMNIAI-2.6-validation.md).
 
-Le bouton **Micro** ouvre le mode vocal. Android détecte la fin de la phrase et OMNIAI traite la transcription. L’écoute reprend pendant une session ouverte, tant que le moteur vocal local est disponible. Pour interrompre une réponse, dis « Stop » ou « OMNIAI » si le moteur reconnaît le mot pendant la lecture, ou touche **Micro**. L’indicateur précise quand le micro local est actif. L’application utilise une voix française installée et affiche la réponse lorsque la synthèse locale manque.
+## Démarrer
 
-Dis « OMNIAI, écris à Paul sur WhatsApp que je serai en retard ». Dans le brouillon, choisis le contact Android, corrige le texte au micro ou demande une reformulation locale. Le bouton **Ouvrir dans WhatsApp** transmet le brouillon pour relecture et envoi dans WhatsApp. Le moteur n’envoie jamais le message lui-même.
+Dans le chat, joins une image, ouvre l’appareil photo ou lance l’analyse d’un document depuis les icônes sous la saisie. Avec le modèle visuel installé, pose plusieurs questions sur l’image jointe. Le contexte conserve les trois derniers échanges. L’OCR local fournit au modèle un indice supplémentaire, susceptible d’erreurs. Pour une expression arithmétique simple reconnue sans ambiguïté, le calculateur fournit directement le résultat. Une image de chat, sa transcription visuelle et les échanges qui l’utilisent restent temporaires sur l’appareil. L’appareil photo et le sélecteur Android gèrent les accès. OMNIAI ne demande pas d’accès global à la caméra, aux contacts ni aux fichiers.
+
+Le bouton **Micro** ouvre le mode vocal. Android détecte la fin de la phrase et OMNIAI traite la transcription. L’écoute reprend pendant une session ouverte, tant que le moteur vocal local est disponible. Pour interrompre une réponse, dis « Stop » ou « OMNIAI ». Tu peux aussi dire « OMNIAI » suivi de ta nouvelle question si le moteur reconnaît la phrase pendant la lecture, ou touche **Micro**. Les graphies « Omni AI » et « Omni A I » reconnues par Android sont acceptées. L’indicateur précise quand le micro local est actif. L’application utilise une voix française installée et affiche la réponse lorsque la synthèse locale manque.
+
+Dis « OMNIAI, écris à Paul sur WhatsApp que je serai en retard ». Dans le brouillon, choisis le contact Android : son nom et son numéro s’affichent. Dis « remplace 18 h par 19 h », « ajoute à la fin À bientôt » ou « annule la correction ». Tu peux aussi dicter le message complet ou accepter une proposition de reformulation locale. Le bouton **Ouvrir dans WhatsApp** transmet le brouillon pour relecture et envoi dans WhatsApp. Le moteur n’envoie jamais le message lui-même.
 
 ## IA locale
 
 Dans **Compte → IA locale**, télécharge **Qwen3.5-0.8B Q4_K_M**. Le modèle texte pèse 533 Mo. L’option **Texte et vision** ajoute le projecteur visuel F16 de 205 Mo, soit 738 Mo au total. Le modèle texte déjà installé est réutilisé. Cette version utilise une exécution CPU sur Android ARM64, à partir d’Android 9. Le téléchargement peut être interrompu puis repris. OMNIAI vérifie le SHA-256 avant d’installer le modèle et affiche un état pendant le chargement et la génération.
 
-Le modèle traite les questions et les derniers tours sur l’appareil, sans compte ni quota par message. Les demandes de calcul passent par un moteur décimal qui indique les résultats arrondis. « Recherche sur Internet : la Seine » ouvre les résultats DuckDuckGo avec le filtrage strict dans le navigateur. « Recherche sur Wikipédia : la Seine » affiche les extraits et les liens dans OMNIAI. Seuls les mots-clés sont transmis au moteur de recherche. Si la mémoire est activée, les souvenirs pertinents déjà synchronisés sont ajoutés au contexte. Le moteur limite les threads CPU, utilise trois tailles de contexte selon la demande et limite le CPU en mode économie d’énergie et s’arrête après chaque réponse pour libérer sa mémoire. Le bouton du chat permet d’interrompre la génération. Les commandes vocales explicites peuvent ouvrir une application ou régler le volume. Les demandes moins structurées sont interprétées par le modèle et validées par OMNIAI. Les messages WhatsApp et SMS restent des brouillons à vérifier dans l’application de destination.
+Pour les téléphones de 4 Go, OMNIAI conserve le modèle 0,8 milliard de paramètres. Avant une génération, il exige au moins 850 Mio disponibles pour le texte, ou 1 400 Mio pour la vision, et refuse de démarrer si Android signale une pression mémoire. Ces seuils sont des garde-fous ; ils ne garantissent pas les performances de chaque téléphone.
+
+Le modèle traite les questions et les derniers tours sur l’appareil, sans compte ni quota par message. Les demandes de calcul passent par un moteur décimal qui indique les résultats arrondis. « Recherche sur Internet la Seine » consulte des sources publiques et affiche leurs liens dans le panneau vocal. Le parcours de recherche via le navigateur reste disponible dans les outils Android. Seuls les mots-clés sont transmis au moteur de recherche. Si la mémoire est activée, les souvenirs pertinents déjà synchronisés sont ajoutés au contexte. Le moteur limite les threads CPU, utilise trois tailles de contexte selon la demande et limite le CPU en mode économie d’énergie et libère le moteur après 45 secondes d’inactivité ou en cas de pression mémoire ; le parcours visuel reste ponctuel. Le bouton du chat permet d’interrompre la génération. Les commandes vocales explicites peuvent ouvrir une application ou régler le volume. Les demandes moins structurées sont interprétées par le modèle et validées par OMNIAI. Les messages WhatsApp et SMS restent des brouillons à vérifier dans l’application de destination.
 
 Les poids sont ouverts sous licence Apache 2.0. Cette variante GGUF textuelle d’Unsloth est épinglée par révision et empreinte. Le moteur ARM64 embarqué est issu de llama.cpp b13024, sous licence MIT. [Qwen](https://huggingface.co/Qwen/Qwen3.5-0.8B) · [GGUF](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) · [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13024)
 
@@ -70,3 +76,7 @@ node --test supabase/functions/omniai-assistant/assistant.test.mjs
 ```
 
 Dans **Actions → Build OMNIAI APK**, l’artefact **OMNIAI-test-arm64** contient l’APK de développement et son empreinte SHA-256. Il est conservé 14 jours. Pour mettre à jour une installation de production, utilise un APK signé avec sa clé de production. La clé de signature reste hors du dépôt et de GitHub Actions.
+
+## Validation 2.1
+
+Voir [l’audit, les tests et les limites](docs/OMNIAI-2.1-validation.md). Les parcours vocaux, caméra et WhatsApp doivent encore être vérifiés sur un téléphone réel.

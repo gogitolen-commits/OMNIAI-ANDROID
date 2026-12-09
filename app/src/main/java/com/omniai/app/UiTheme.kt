@@ -233,6 +233,11 @@ private val infinity = Path().apply {
     close()
 }
 
+private val infinityGradient = LinearGradient(-22f, -12f, 22f, 12f,
+    intArrayOf(Palette.accent, 0xFF6857FF.toInt(), Palette.cyan), null, Shader.TileMode.CLAMP)
+private val infinityStrokes = floatArrayOf(10f, 7.5f, 5.3f, 1.3f)
+private val infinityOpacities = intArrayOf(28, 54, 245, 185)
+
 internal fun drawInfinity(canvas: Canvas, x: Float, y: Float, radius: Float, paint: Paint) {
     canvas.save()
     canvas.translate(x, y)
@@ -240,11 +245,10 @@ internal fun drawInfinity(canvas: Canvas, x: Float, y: Float, radius: Float, pai
     paint.style = Paint.Style.STROKE
     paint.strokeCap = Paint.Cap.ROUND
     paint.strokeJoin = Paint.Join.ROUND
-    paint.shader = LinearGradient(-22f, -12f, 22f, 12f,
-        intArrayOf(Palette.accent, 0xFF6857FF.toInt(), Palette.cyan), null, Shader.TileMode.CLAMP)
-    for ((stroke, opacity) in listOf(10f to 28, 7.5f to 54, 5.3f to 245, 1.3f to 185)) {
-        paint.strokeWidth = stroke
-        paint.alpha = opacity
+    paint.shader = infinityGradient
+    for (index in infinityStrokes.indices) {
+        paint.strokeWidth = infinityStrokes[index]
+        paint.alpha = infinityOpacities[index]
         canvas.drawPath(infinity, paint)
     }
     paint.shader = null
