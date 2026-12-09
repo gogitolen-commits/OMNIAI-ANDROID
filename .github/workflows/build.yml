@@ -81,3 +81,6 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Compiler le moteur diffusion expérimental sans publication
+        run: gradle --no-daemon -PomniaiArm64Only=true -PomniaiExperimentalStudio=true testDebugUnitTest assembleDebug
