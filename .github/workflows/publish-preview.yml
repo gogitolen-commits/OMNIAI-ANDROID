@@ -1,17 +1,23 @@
-name: Publier OMNIAI 2.1.1 test
+name: Publier une préversion signée vérifiée
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-preview.yml']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Brouillon existant (ex. v2.6.0-preview), contenant APK signé et SHA256SUMS'
+        required: true
+        type: string
+      run_id:
+        description: 'ID de la compilation Build OMNIAI APK réussie du même commit'
+        required: true
+        type: string
 
 permissions:
   contents: write
   actions: read
 
 concurrency:
-  group: omniai-preview-2-1-1
+  group: omniai-preview-publication
   cancel-in-progress: false
 
 jobs:
@@ -19,34 +25,81 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Télécharger la compilation vérifiée
-        uses: actions/download-artifact@v4
-        with:
-          name: OMNIAI-test-arm64
-          run-id: 48141886010
-          github-token: ${{ github.token }}
-          path: dist
-      - name: Vérifier et préparer les fichiers
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -c SHA256SUMS
-          mv OMNIAI-test-arm64.apk OMNIAI-2.1.1-test-arm64.apk
-          sha256sum OMNIAI-2.1.1-test-arm64.apk > SHA256SUMS
-      - name: Créer la préversion publique
+      - name: Vérifier la provenance du brouillon
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          BUILD_RUN: ${{ inputs.run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          tag=v2.1.1-test
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "La préversion existe déjà. Aucun fichier ne sera écrasé."
-            exit 0
-          fi
-          gh release create "$tag" dist/OMNIAI-2.1.1-test-arm64.apk dist/SHA256SUMS \
-            --target 37751511f4a45702f5b27511c292ee910c4f1f14 \
-            --title "OMNIAI 2.1.1 — Préversion ARM64" --prerelease --latest=false \
-            --notes "APK de test ARM64 issu de la compilation GitHub Actions 48141886010 (réussie). Signature de test différente de la production : la mise à jour d'une installation existante peut être refusée. Vision, vocal et messagerie à valider sur appareil. Ne pas désactiver Play Protect. Modèles locaux séparés."
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          def gh(*args):
+              return json.loads(subprocess.check_output(['gh', *args], text=True))
+          tag, run_id, repo = os.environ['RELEASE_TAG'], os.environ['BUILD_RUN'], os.environ['GH_REPO']
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-preview', tag), 'Tag de préversion invalide'
+          assert re.fullmatch(r'[0-9]+', run_id), 'Identifiant de compilation invalide'
+          run = gh('api', f'repos/{repo}/actions/runs/{run_id}')
+          assert run['conclusion'] == 'success' and run['status'] == 'completed', 'Compilation non validée'
+          assert run['head_repository']['full_name'] == repo, 'Compilation issue d’un autre dépôt'
+          assert run['path'] == '.github/workflows/build.yml', 'Workflow inattendu'
+          release = gh('release', 'view', tag, '--json', 'isDraft,targetCommitish,assets')
+          assert release['isDraft'], 'Seul un brouillon peut être publié'
+          assert release['targetCommitish'] == run['head_sha'], 'Le brouillon doit cibler le SHA complet testé'
+          version = tag[1:].removesuffix('-preview')
+          apk = f'OMNIAI-Android-{version}-arm64.apk'
+          assets = {asset['name'] for asset in release['assets']}
+          assert apk in assets and 'SHA256SUMS' in assets, 'Fichiers signés absents du brouillon'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"sha={run['head_sha']}\nversion={version}\napk={apk}\n")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;35.0.0
+      - name: Télécharger et contrôler l'APK signé
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          APK_NAME: ${{ steps.source.outputs.apk }}
+          EXPECTED_VERSION: ${{ steps.source.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          gh release download "$RELEASE_TAG" --pattern "$APK_NAME" --pattern SHA256SUMS --dir dist
+          export APK="dist/$APK_NAME"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, re
+          apk = pathlib.Path(os.environ['APK'])
+          line = pathlib.Path('dist/SHA256SUMS').read_text().strip()
+          match = re.fullmatch(r'([0-9a-f]{64})  ([A-Za-z0-9.-]+\.apk)', line)
+          assert match and match[2] == apk.name, 'Manifeste SHA-256 invalide'
+          assert hashlib.file_digest(apk.open('rb'), 'sha256').hexdigest() == match[1], 'SHA-256 incorrect'
+          PY
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs "$APK" > certificate.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: deea2d9ba5e78a6a87ba480e2c65ae43ae783067217216dda9c596b2238524be' certificate.txt
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          python3 .github/verify-apk-access.py "$tools/aapt" "$APK"
+          "$tools/aapt" dump badging "$APK" > metadata.txt
+          grep -Fx "native-code: 'arm64-v8a'" metadata.txt
+          grep -F "package: name='com.omniai.app'" metadata.txt | grep -F "versionName='$EXPECTED_VERSION'"
+          if grep -q '^application-debuggable' metadata.txt; then exit 1; fi
+      - name: Publier sans modifier les fichiers signés
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
