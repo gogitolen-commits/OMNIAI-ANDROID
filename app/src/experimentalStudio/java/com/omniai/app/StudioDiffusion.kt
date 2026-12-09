@@ -37,10 +37,15 @@ internal object StudioDiffusion {
                 val model = File(app.noBackupFilesDir, "diffusion-model")
                 val manifest = runCatching {
                     app.assets.open("diffusion-weights.sha256").bufferedReader().use { reader ->
-                        val chars = CharArray(16_385)
-                        val count = reader.read(chars)
-                        check(count in 1..16_384 && reader.read() == -1)
-                        String(chars, 0, count)
+                        val result = StringBuilder()
+                        val chars = CharArray(2048)
+                        while (true) {
+                            val count = reader.read(chars)
+                            if (count < 0) break
+                            check(result.length + count <= 16_384)
+                            result.append(chars, 0, count)
+                        }
+                        result.toString()
                     }
                 }.getOrElse { error("Modèle de diffusion : aucun catalogue de poids validés dans cette version.") }
                 val weights = parseDiffusionManifest(manifest)
