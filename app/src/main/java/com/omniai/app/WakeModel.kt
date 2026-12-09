@@ -17,7 +17,8 @@ internal object WakeModel {
         File(directory(context), "am/final.mdl").isFile && File(directory(context), "conf/model.conf").isFile
     private fun File.readTextOrNull() = runCatching { if (length() == 64L) readText() else null }.getOrNull()
 
-    fun install(context: Context, canceled: () -> Boolean) {
+    @Synchronized fun install(context: Context, canceled: () -> Boolean) {
+        check(!canceled())
         if (ready(context)) return
         val target = directory(context)
         val staging = File(target.parentFile, "wake-fr-staging")
