@@ -132,6 +132,14 @@ internal class VoicePanel(
             else if (command != null) runCommands(listOf(command), generation)
         }
     }.apply { visibility = GONE }
+    private val cancelPlan = button("Annuler la suite", Palette.elevated, Palette.text) {
+        clearProposal()
+        speech?.stop()
+        pendingSpeech = null
+        speaking = false
+        stopInterruption()
+        speak("Suite annulée. Aucune tâche n’a été lancée.")
+    }.apply { visibility = GONE }
 
     init {
         if (immersive) background = GalaxyBackground() else setBackgroundColor(0x280B0618)
@@ -168,6 +176,7 @@ internal class VoicePanel(
             addView(imagePreview, -1, dp(112))
             addView(imageActions, -1, -2)
             addView(confirmAction, -1, dp(48))
+            addView(cancelPlan, -1, dp(48))
             if (screenQuestion != null && directMode != null) {
                 val options = LinearLayout(context).apply {
                     addView(button("Analyser l’écran", Palette.elevated, Palette.text) {
@@ -589,7 +598,9 @@ internal class VoicePanel(
                 proposedTasks = tasks
                 confirmAction.text = "Démarrer les tâches"
                 confirmAction.visibility = VISIBLE
-                speak(tasks.mapIndexed { index, step -> "${index + 1}. ${TaskPlan.label(step)}" }.joinToString("\n"))
+                cancelPlan.visibility = VISIBLE
+                speak("J’ai préparé ${tasks.size} tâches. Vérifie la liste avant de démarrer.")
+                status.text = tasks.mapIndexed { index, step -> "${index + 1}. ${TaskPlan.label(step)}" }.joinToString("\n")
             }
             return
         }
@@ -950,6 +961,7 @@ internal class VoicePanel(
         proposedTasks = null
         proposedAction = null
         confirmAction.visibility = GONE
+        cancelPlan.visibility = GONE
     }
 
     private fun describeProposal(action: VoiceCommand) = when (action) {
