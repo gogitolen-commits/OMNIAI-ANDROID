@@ -41,6 +41,9 @@ def main():
         sys.exit("LiveVisionService must exist once and be non-exported.")
     if not re.search(r'android:foregroundServiceType[^\n]*=\(type 0x11\)0x20', live[0]):
         sys.exit("LiveVisionService must declare only mediaProjection foreground type.")
+    tile = [s for s in services if 'com.omniai.app.OmniaiVoiceTile' in s]
+    if len(tile) != 1 or 'android.permission.BIND_QUICK_SETTINGS_TILE' not in tile[0]:
+        sys.exit("Voice tile must be protected by Android's system binding permission.")
     print(f"Verified {len(actual)} permissions in {package} and no sensitive service bindings.")
 
 
