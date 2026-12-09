@@ -35,7 +35,16 @@ internal object StudioDiffusion {
                 val power = app.getSystemService(PowerManager::class.java)
                 check(!power.isPowerSaveMode) { "Désactive le mode économie d’énergie pour cette opération ou utilise le studio léger." }
                 val model = File(app.noBackupFilesDir, "diffusion-model")
-                check(model.isDirectory && !model.listFiles().isNullOrEmpty()) { "Modèle de diffusion converti et validé non installé." }
+                val manifest = runCatching {
+                    app.assets.open("diffusion-weights.sha256").bufferedReader().use { reader ->
+                        val chars = CharArray(16_385)
+                        val count = reader.read(chars)
+                        check(count in 1..16_384 && reader.read() == -1)
+                        String(chars, 0, count)
+                    }
+                }.getOrElse { error("Modèle de diffusion : aucun catalogue de poids validés dans cette version.") }
+                val weights = parseDiffusionManifest(manifest)
+                verifyDiffusionWeights(model, weights) { request.canceled }
                 val scene = when (theme) {
                     ArtTheme.SPACE -> "a distant planet with stars and nebulae, astronomical landscape"
                     ArtTheme.LANDSCAPE -> "a peaceful mountain landscape with trees and sunlight, nature photography"
