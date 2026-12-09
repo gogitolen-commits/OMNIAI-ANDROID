@@ -9,12 +9,14 @@ internal sealed interface TaskStep {
 
 internal object TaskPlan {
     private val prefix = Regex("^(?:encha[îi]ne|encha[îi]ner)(?:\\s+les\\s+t[âa]ches)?\\s*[: ,]\\s*", RegexOption.IGNORE_CASE)
-    private val separator = Regex("\\s*;\\s*|\\s+(?:et\\s+)?puis\\s+", RegexOption.IGNORE_CASE)
+    private val separator = Regex("\\s*;\\s*|\\s*,?\\s+(?:et\\s+)?(?:puis|ensuite)\\s+", RegexOption.IGNORE_CASE)
 
-    fun requested(text: String): Boolean = prefix.containsMatchIn(text.trim())
+    private fun withoutWakeWord(text: String) = (wakeCommand(text) ?: text).trim()
+
+    fun requested(text: String): Boolean = prefix.containsMatchIn(withoutWakeWord(text))
 
     fun parse(text: String): List<TaskStep>? {
-        val input = text.trim()
+        val input = withoutWakeWord(text)
         if (!requested(input) || input.length > 1200) return null
         val parts = separator.split(input.replaceFirst(prefix, ""))
         if (parts.size !in 2..5 || parts.any { it.isBlank() }) return null
@@ -48,9 +50,16 @@ internal object TaskPlan {
         is TaskStep.Android -> when (val command = step.command) {
             is VoiceCommand.Open -> "Ouvrir " + command.name
             is VoiceCommand.Settings -> "Ouvrir les réglages " + command.section
-            is VoiceCommand.Volume -> "Régler le volume multimédia"
-            is VoiceCommand.Draft -> "Préparer un brouillon à vérifier (" + command.channel + ")"
-            is VoiceCommand.CalendarDraft -> "Préparer un rendez-vous à vérifier"
+            is VoiceCommand.Volume -> command.percent?.let { "Régler le volume à $it %" }
+                ?: if (command.direction > 0) "Augmenter le volume" else "Baisser le volume"
+            is VoiceCommand.Draft -> if (command.channel == "call") {
+                "Préparer un appel à vérifier : " + command.recipient.ifBlank { "destinataire à choisir" }
+            } else {
+                "Préparer un brouillon " + command.channel + " pour " +
+                    command.recipient.ifBlank { "un destinataire à choisir" } + " : " + command.body.ifBlank { "(texte à rédiger)" }
+            }
+            is VoiceCommand.CalendarDraft -> "Préparer un rendez-vous à vérifier : " + command.title +
+                " à ${command.time.hour} h ${command.time.minute.toString().padStart(2, '0')}"
             else -> "Action non prise en charge"
         }
     }
