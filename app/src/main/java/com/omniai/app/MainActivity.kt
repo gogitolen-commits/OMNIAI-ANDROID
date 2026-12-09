@@ -546,6 +546,25 @@ class MainActivity : Activity() {
                 }, dp(48), dp(48))
             }
             footer.addView(preview, -1, -2)
+            footer.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                fun option(title: String, request: String) {
+                    addView(Button(this@MainActivity).apply {
+                        text = title
+                        isAllCaps = false
+                        setTextColor(Palette.text)
+                        backgroundTintList = null
+                        background = pressedSurface(Palette.elevated, 14)
+                        isEnabled = !sending
+                        setOnClickListener { sendVisual(file, request) }
+                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                        marginStart = dp(3)
+                        marginEnd = dp(3)
+                    })
+                }
+                option("Lire le texte", "Lis le texte visible sur cette image.")
+                option("Décrire l’image", "Décris cette image.")
+            }, -1, -2)
         }
         val controls = LinearLayout(this).apply {
             gravity = Gravity.BOTTOM
@@ -684,19 +703,20 @@ class MainActivity : Activity() {
     }
 
     private fun sendVisual(file: java.io.File, question: String) {
-        if (!localAi.canLook) {
+        if (sending) return
+        val onlyText = isImageTextRequest(VoiceCommands.normalize(question))
+        if (!onlyText && !localAi.canLook) {
             confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
             }
             return
         }
-        if (sending) return
         draft = ""
         val previous = visualHistory(assistantState.visualTurns)
         assistantState.sending = true
-        assistantState.generatingLocally = true
-        assistantState.task = localAi.look(file, visionQuestion(question, previous)) { result ->
+        assistantState.generatingLocally = !onlyText
+        val finished: (Result<String>) -> Unit = { result ->
             assistantState.sending = false
             assistantState.generatingLocally = false
             assistantState.task = null
@@ -708,6 +728,8 @@ class MainActivity : Activity() {
             }
             assistantState.activity?.render(bottom = true)
         }
+        assistantState.task = if (onlyText) localAi.recognizeImageText(file, finished)
+            else localAi.look(file, visionQuestion(question, previous), finished)
         render(bottom = true)
     }
 
