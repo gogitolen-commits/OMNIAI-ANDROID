@@ -628,15 +628,15 @@ internal class VoicePanel(
             (early == null && liveContext.isNotBlank() && liveVisualFollowup(normalized))
         if (visualFile == null && LiveScreenState.running && liveQuestion &&
             !isImageTextRequest(normalized) && app.localAi.canLook && liveId != null) {
-            val snapshot = LiveScreenState.image()
+            val snapshot = LiveScreenState.snapshot(liveId)
             if (snapshot != null) {
-                val file = runCatching { try { storeVisionImage(context, snapshot) } finally { snapshot.recycle() } }.getOrElse {
+                val file = runCatching { try { storeVisionImage(context, snapshot.bitmap) } finally { snapshot.bitmap.recycle() } }.getOrElse {
                     speak("L’image temporaire n’a pas pu être préparée. Vérifie le stockage disponible.")
                     return
                 }
                 phase.text = "ANALYSE VISUELLE LOCALE"
                 status.text = "Analyse de la dernière image acceptée. Les petits détails peuvent être incertains."
-                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase, liveContext)) { result ->
+                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase, liveContext), cachedOcr = snapshot.text) { result ->
                     if (!active || generation != id || !LiveScreenState.running || isDeviceLocked(context)) return@lookTemporary
                     localGeneration = null
                     val answer = result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." }
