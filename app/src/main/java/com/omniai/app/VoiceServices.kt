@@ -449,7 +449,11 @@ class VoiceToolActivity : Activity() {
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
                 takePhoto()
-            } else panel.activate(listenNow = !voiceHome && hasMicrophone(this) && savedInstanceState == null)
+            } else {
+                val fromTile = intent.getBooleanExtra("voice_tile", false)
+                panel.activate(listenNow = (!voiceHome || fromTile) && foreground &&
+                    hasMicrophone(this) && !isDeviceLocked(this) && savedInstanceState == null)
+            }
         }
     }
 
