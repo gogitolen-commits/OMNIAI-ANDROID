@@ -24,35 +24,47 @@ import androidx.core.app.NotificationManagerCompat
 import java.util.Calendar
 import java.util.Locale
 
+internal enum class ActionState { COMPLETED, HANDOFF, FAILED, ATTENTION }
+
+internal data class ActionOutcome(val message: String, val state: ActionState) {
+    val canContinue: Boolean get() = state == ActionState.COMPLETED
+}
+
+private class ActionUnavailable(message: String) : RuntimeException(message)
+
 internal class VoiceActionRunner(private val context: Context, private val launch: (Intent) -> Unit) {
     private val cloud get() = (context.applicationContext as OmniaiApplication).cloud
 
-    fun perform(command: VoiceCommand): String = try {
+    fun perform(command: VoiceCommand): String = performTracked(command).message
+
+    fun performTracked(command: VoiceCommand): ActionOutcome = try {
         when (command) {
-            is VoiceCommand.Open -> openApp(command.name)
-            is VoiceCommand.Settings -> openSettings(command.section)
-            is VoiceCommand.Volume -> volume(command)
-            is VoiceCommand.Alarm -> alarm(command.time)
+            is VoiceCommand.Open -> ActionOutcome(openApp(command.name), ActionState.HANDOFF)
+            is VoiceCommand.Settings -> ActionOutcome(openSettings(command.section), ActionState.HANDOFF)
+            is VoiceCommand.Volume -> ActionOutcome(volume(command), ActionState.COMPLETED)
+            is VoiceCommand.Alarm -> ActionOutcome(alarm(command.time), ActionState.HANDOFF)
             is VoiceCommand.Reminder -> reminder(command)
-            is VoiceCommand.CalendarDraft -> calendar(command)
-            is VoiceCommand.Pause -> "Pause de ${command.seconds} secondes."
+            is VoiceCommand.CalendarDraft -> ActionOutcome(calendar(command), ActionState.HANDOFF)
+            is VoiceCommand.Pause -> ActionOutcome("Pause de ${command.seconds} secondes.", ActionState.COMPLETED)
             is VoiceCommand.MapSearch -> {
                 val query = android.net.Uri.encode(command.place)
                 launch(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=$query")))
-                "J’ouvre la recherche dans l’application cartographique."
+                ActionOutcome("J’ouvre la recherche dans l’application cartographique.", ActionState.HANDOFF)
             }
-            is VoiceCommand.Routine -> "Ouvre la routine dans la fenêtre de l’assistant."
-            is VoiceCommand.Draft -> draft(command)
-            VoiceCommand.Notifications -> NotificationOverview.read(context)
-            VoiceCommand.Help -> examples
-            VoiceCommand.Stop -> "Arrêté."
+            is VoiceCommand.Routine -> ActionOutcome("Ouvre la routine dans la fenêtre de l’assistant.", ActionState.ATTENTION)
+            is VoiceCommand.Draft -> ActionOutcome(draft(command), ActionState.HANDOFF)
+            VoiceCommand.Notifications -> ActionOutcome(NotificationOverview.read(context), ActionState.COMPLETED)
+            VoiceCommand.Help -> ActionOutcome(examples, ActionState.COMPLETED)
+            VoiceCommand.Stop -> ActionOutcome("Arrêté.", ActionState.ATTENTION)
         }
+    } catch (failure: ActionUnavailable) {
+        ActionOutcome(failure.message.orEmpty(), ActionState.FAILED)
     } catch (_: SecurityException) {
-        "Android a refusé cette action sur cet appareil."
+        ActionOutcome("Android a refusé cette action sur cet appareil.", ActionState.FAILED)
     } catch (_: ActivityNotFoundException) {
-        "Aucune application compatible n’est disponible."
+        ActionOutcome("Aucune application compatible n’est disponible.", ActionState.FAILED)
     } catch (_: RuntimeException) {
-        "Cette action est indisponible sur cet appareil."
+        ActionOutcome("Cette action est indisponible sur cet appareil.", ActionState.FAILED)
     }
 
     private fun openApp(name: String): String {
@@ -68,10 +80,10 @@ internal class VoiceActionRunner(private val context: Context, private val launc
             val label = VoiceCommands.normalize(it.loadLabel(pm).toString())
             query.length > 2 && (label.startsWith(query) || " $label ".contains(" $query "))
         }).distinctBy { it.activityInfo.packageName }
-        if (matches.isEmpty()) return "Je n’ai pas trouvé cette application."
+        if (matches.isEmpty()) throw ActionUnavailable("Je n’ai pas trouvé cette application.")
         if (matches.size > 1) {
-            return "Plusieurs applications correspondent. Précise le nom, par exemple " +
-                matches.take(3).joinToString(", ") { it.loadLabel(pm).toString() } + "."
+            throw ActionUnavailable("Plusieurs applications correspondent. Précise le nom, par exemple " +
+                matches.take(3).joinToString(", ") { it.loadLabel(pm).toString() } + ".")
         }
         val candidate = matches.single()
         val target = ComponentName(candidate.activityInfo.packageName, candidate.activityInfo.name)
@@ -121,7 +133,7 @@ internal class VoiceActionRunner(private val context: Context, private val launc
     private fun volume(command: VoiceCommand.Volume): String {
         val audio = context.getSystemService(AudioManager::class.java)
         val stream = AudioManager.STREAM_MUSIC
-        if (audio.isVolumeFixed) return "Le volume est géré par l’appareil audio connecté."
+        if (audio.isVolumeFixed) throw ActionUnavailable("Le volume est géré par l’appareil audio connecté.")
         if (command.percent != null) {
             val max = audio.getStreamMaxVolume(stream)
             val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(stream) else 0
@@ -147,7 +159,7 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         return "Alarme demandée à " + spokenTime(time) + "."
     }
 
-    private fun reminder(command: VoiceCommand.Reminder): String {
+    private fun reminder(command: VoiceCommand.Reminder): ActionOutcome {
         val owner = cloud.owner
         val date = Calendar.getInstance()
         val now = date.timeInMillis
@@ -165,9 +177,8 @@ internal class VoiceActionRunner(private val context: Context, private val launc
         val scheduled = ReminderNotificationJob.schedule(context, owner, id, date.timeInMillis)
         return if (scheduled && ReminderNotificationJob.canNotify(context)) {
             val time = VoiceTime(date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), false)
-            "Rappel enregistré à " + spokenTime(time) + "."
-        }
-            else "Rappel enregistré. Les notifications OMNIAI sont indisponibles."
+            ActionOutcome("Rappel enregistré à " + spokenTime(time) + ".", ActionState.COMPLETED)
+        } else ActionOutcome("Rappel enregistré. Les notifications OMNIAI sont indisponibles.", ActionState.ATTENTION)
     }
 
     private fun draft(command: VoiceCommand.Draft): String {
