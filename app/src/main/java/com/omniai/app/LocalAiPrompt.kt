@@ -78,6 +78,13 @@ internal fun voiceTokenBudget(utterance: String): Int {
     }
 }
 
+// Keep short replies efficient; allow more room for explicitly requested explanations in text chat.
+internal fun chatTokenBudget(utterance: String): Int = when (voiceTokenBudget(utterance)) {
+    80 -> 112
+    256 -> 384
+    else -> 192
+}
+
 internal fun fastVoiceReply(utterance: String): String? = when (VoiceCommands.normalize(utterance)) {
     "bonjour", "salut", "yo", "bonsoir" -> "Bonjour ! Comment puis-je t’aider ?"
     "merci", "merci beaucoup" -> "Avec plaisir."
