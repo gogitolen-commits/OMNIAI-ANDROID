@@ -15,13 +15,15 @@ internal object Calculator {
     fun answer(message: String): String? {
         val input = message.trim().trimEnd('?', '=').trim()
         val explicit = request.matchEntire(input)
-        val expression = (explicit?.groupValues?.get(1) ?: input).replace('×', '*').replace('÷', '/').replace('−', '-')
+        val rawExpression = (explicit?.groupValues?.get(1) ?: input).replace('×', '*').replace('÷', '/').replace('−', '-')
             .replace(Regex("\\b(?:multipli[ée] par|fois)\\b", RegexOption.IGNORE_CASE), "*")
             .replace(Regex("\\bdivis[ée] par\\b", RegexOption.IGNORE_CASE), "/")
             .replace(Regex("\\bplus\\b", RegexOption.IGNORE_CASE), "+")
             .replace(Regex("\\bmoins\\b", RegexOption.IGNORE_CASE), "-")
             .replace(Regex("\\b(pour cent|%)\\s*(?:de|du)\\s+", RegexOption.IGNORE_CASE), "% * ")
             .replace(Regex("%\\s+(?:de|du)\\s+", RegexOption.IGNORE_CASE), "% * ")
+        val expression = if (plain.matches(rawExpression)) rawExpression
+            else FrenchNumbers.convertExpression(rawExpression) ?: return null
         if (!plain.matches(expression) || (explicit == null && expression.none { it in "+*/^%()-" })) return null
         if (expression.length > 180) return "Le calcul est trop long."
         val parts = tokens.findAll(expression).map { it.value }.toList()
