@@ -35,21 +35,40 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 internal object LiveScreenState {
     @Volatile var running = false
         private set
-    private data class Frame(val text: String, val at: Long, val image: Bitmap?)
+    private data class Frame(val text: String, val at: Long, val image: Bitmap?, val id: Long)
+    private var sequence = 0L
+    private val turns = mutableListOf<Pair<String, String>>()
     @Volatile private var frame: Frame? = null
     private var analysis: AssistantOperation? = null
     @Synchronized fun start() { stop(); running = true }
-    @Synchronized fun clear() { frame?.image?.recycle(); frame = null }
+    @Synchronized fun clear() { frame?.image?.recycle(); frame = null; turns.clear() }
     @Synchronized fun stop() { running = false; analysis?.cancel(); analysis = null; clear() }
     @Synchronized fun trackAnalysis(request: AssistantOperation) {
         analysis?.cancel()
         analysis = request
         if (!running) { request.cancel(); analysis = null }
     }
-    @Synchronized fun update(text: String, at: Long = SystemClock.elapsedRealtime(), image: Bitmap? = null) {
-        clear()
-        frame = if (running && text.isNotBlank() && !ScreenPrivacy.blocksText(text)) Frame(text.take(1800), at, image)
-            else { image?.recycle(); null }
+    @Synchronized fun update(text: String, at: Long = SystemClock.elapsedRealtime(), image: Bitmap? = null,
+                             identical: Boolean = false) {
+        val old = frame
+        val reuse = identical && old != null && freshLiveFrame(old.at, at) && old.text == text.take(1800)
+        if (!running || text.isBlank() || ScreenPrivacy.blocksText(text)) {
+            clear()
+            image?.recycle()
+            return
+        }
+        old?.image?.recycle()
+        if (!reuse) turns.clear()
+        frame = Frame(text.take(1800), at, image, if (reuse) old!!.id else ++sequence)
+    }
+    @Synchronized fun frameId(now: Long = SystemClock.elapsedRealtime()): Long? =
+        frame?.takeIf { running && freshLiveFrame(it.at, now) }?.id
+    @Synchronized fun context(id: Long, now: Long = SystemClock.elapsedRealtime()): String =
+        if (frameId(now) == id) visualHistory(turns) else ""
+    @Synchronized fun remember(id: Long, question: String, answer: String, now: Long = SystemClock.elapsedRealtime()) {
+        if (frameId(now) != id || ScreenPrivacy.blocksText(question) || ScreenPrivacy.blocksText(answer)) return
+        turns.add(question.take(180) to answer.take(220))
+        while (turns.size > 3) turns.removeAt(0)
     }
     @Synchronized fun image(now: Long = SystemClock.elapsedRealtime()): Bitmap? =
         frame?.takeIf { running && freshLiveFrame(it.at, now) }?.image?.copy(Bitmap.Config.ARGB_8888, false)
@@ -147,13 +166,13 @@ class LiveVisionService : Service() {
         cachedText = null
     }
 
-    private fun publishFrame(bitmap: Bitmap, text: String, at: Long) {
+    private fun publishFrame(bitmap: Bitmap, text: String, at: Long, identical: Boolean = false) {
         val preview = if (text.isNotBlank() && !ScreenPrivacy.blocksText(text)) runCatching {
             val (w, h) = visionDimensions(bitmap.width, bitmap.height)
             val resized = Bitmap.createScaledBitmap(bitmap, w, h, true)
             if (resized === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else resized
         }.getOrNull() else null
-        LiveScreenState.update(text, at, preview)
+        LiveScreenState.update(text, at, preview, identical)
     }
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var recognizerUsed = false
@@ -173,6 +192,7 @@ class LiveVisionService : Service() {
         override fun onStop() { finishCapture() }
         override fun onCapturedContentResize(width: Int, height: Int) {
             if (!stopping && width > 0 && height > 0) {
+                epoch++
                 clearOcrCache()
                 LiveScreenState.clear()
                 runCatching { resize(width, height) }.onFailure { finishCapture() }
@@ -304,7 +324,7 @@ class LiveVisionService : Service() {
         val previousText = cachedText
         if (previous != null && previousText != null && !power.isPowerSaveMode &&
             runCatching { previous.sameAs(bitmap) }.getOrDefault(false)) {
-            try { publishFrame(bitmap, previousText, now) } finally { bitmap.recycle() }
+            try { publishFrame(bitmap, previousText, now, identical = true) } finally { bitmap.recycle() }
             return
         }
         clearOcrCache()
