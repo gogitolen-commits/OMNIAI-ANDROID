@@ -175,7 +175,7 @@ internal object MemoryRecall {
 
     fun duplicate(content: String, memories: List<LocalRow>, excluding: String? = null): Boolean {
         val key = fingerprint(content)
-        return key.isNotEmpty() && memories.any { it.id != excluding && fingerprint(it.data.optString("content")) == key }
+        return key.isNotEmpty() && memories.any { !it.deleted && it.id != excluding && fingerprint(it.data.optString("content")) == key }
     }
 
     fun relevant(question: String, memories: List<LocalRow>, previousQuestion: String = ""): List<LocalRow> {
