@@ -138,6 +138,23 @@ class LiveVisionService : Service() {
     private var stopping = false
     private var visible = true
     private var epoch = 0
+    private var cachedBitmap: Bitmap? = null
+    private var cachedText: String? = null
+
+    private fun clearOcrCache() {
+        cachedBitmap?.recycle()
+        cachedBitmap = null
+        cachedText = null
+    }
+
+    private fun publishFrame(bitmap: Bitmap, text: String, at: Long) {
+        val preview = if (text.isNotBlank() && !ScreenPrivacy.blocksText(text)) runCatching {
+            val (w, h) = visionDimensions(bitmap.width, bitmap.height)
+            val resized = Bitmap.createScaledBitmap(bitmap, w, h, true)
+            if (resized === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else resized
+        }.getOrNull() else null
+        LiveScreenState.update(text, at, preview)
+    }
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var recognizerUsed = false
     private var recognizerClosed = false
@@ -156,6 +173,7 @@ class LiveVisionService : Service() {
         override fun onStop() { finishCapture() }
         override fun onCapturedContentResize(width: Int, height: Int) {
             if (!stopping && width > 0 && height > 0) {
+                clearOcrCache()
                 LiveScreenState.clear()
                 runCatching { resize(width, height) }.onFailure { finishCapture() }
             }
@@ -164,6 +182,7 @@ class LiveVisionService : Service() {
             visible = isVisible
             if (!isVisible) {
                 epoch++
+                clearOcrCache()
                 LiveScreenState.clear()
             }
         }
@@ -280,7 +299,15 @@ class LiveVisionService : Service() {
                     copyPixelsFromBuffer(packed)
                 }
             }.getOrNull()
-        } ?: run { LiveScreenState.clear(); return }
+        } ?: run { clearOcrCache(); LiveScreenState.clear(); return }
+        val previous = cachedBitmap
+        val previousText = cachedText
+        if (previous != null && previousText != null && !power.isPowerSaveMode &&
+            runCatching { previous.sameAs(bitmap) }.getOrDefault(false)) {
+            try { publishFrame(bitmap, previousText, now) } finally { bitmap.recycle() }
+            return
+        }
+        clearOcrCache()
         val version = epoch
         busy = true
         recognizerUsed = true
@@ -292,12 +319,12 @@ class LiveVisionService : Service() {
             if (!stopping && visible && version == epoch && !isDeviceLocked(this)) {
                 if (it.isSuccessful) {
                     val text = it.result.text
-                    val preview = if (text.isNotBlank() && !ScreenPrivacy.blocksText(text)) runCatching {
-                        val (w, h) = visionDimensions(bitmap.width, bitmap.height)
-                        val resized = Bitmap.createScaledBitmap(bitmap, w, h, true)
-                        if (resized === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else resized
-                    }.getOrNull() else null
-                    LiveScreenState.update(text, now, preview)
+                    publishFrame(bitmap, text, now)
+                    // Keep one exact, privacy-filtered bitmap only in this consented session.
+                    if (text.isNotBlank() && !ScreenPrivacy.blocksText(text) && !power.isPowerSaveMode) {
+                        cachedBitmap = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                        cachedText = if (cachedBitmap != null) text else null
+                    }
                 }
                 else LiveScreenState.clear()
             }
@@ -317,6 +344,7 @@ class LiveVisionService : Service() {
         if (stopping) return
         stopping = true
         LiveScreenState.stop()
+        clearOcrCache()
         epoch++
         main.removeCallbacksAndMessages(null)
         display?.release(); display = null
