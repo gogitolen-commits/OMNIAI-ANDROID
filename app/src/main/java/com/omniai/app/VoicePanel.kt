@@ -744,8 +744,8 @@ internal class VoicePanel(
                 steps
             }
         }
-        if (actions.size > 10) {
-            status.text = "Cette suite contient trop de commandes."
+        if (actions.isEmpty() || actions.size > 10) {
+            speak("Cette suite est vide ou contient trop de commandes.")
             return
         }
         val outcome = mutableListOf<String>()
@@ -756,10 +756,15 @@ internal class VoicePanel(
                 stopAndClose()
                 return
             }
-            val response = runner.perform(command)
-            outcome.add(response)
-            status.text = response
+            val result = runner.performTracked(command)
+            outcome.add(result.message)
+            status.text = result.message
             val next = index + 1
+            if (!result.canContinue) {
+                if (next < actions.size) outcome.add("Suite arrêtée : les commandes restantes n’ont pas été exécutées.")
+                if (active && generation == id && isShown) speak(outcome.joinToString(" "))
+                return
+            }
             if (command is VoiceCommand.Pause) {
                 handler.postDelayed({
                     if (active && generation == id && !isDeviceLocked(context)) {
@@ -821,13 +826,18 @@ internal class VoicePanel(
                     }
                 }
                 is TaskStep.Android -> {
-                    val response = runner.perform(step.command)
-                    completed.add("${index + 1}. $response")
-                    if (step.command is VoiceCommand.Volume && response == "Volume multimédia réglé.") {
+                    val result = runner.performTracked(step.command)
+                    completed.add("${index + 1}. ${result.message}")
+                    if (result.canContinue) {
                         handler.post { advance(index + 1) }
                     } else {
-                        // All external handoffs are terminal; never claim the user's final action succeeded.
-                        finish(if (step.command is VoiceCommand.Volume) "Suite arrêtée." else "")
+                        val suffix = when (result.state) {
+                            ActionState.FAILED -> "Suite arrêtée : l’action a échoué."
+                            ActionState.ATTENTION -> "Suite arrêtée : vérification nécessaire."
+                            ActionState.HANDOFF -> "Suite transmise à Android. Vérifie dans l’application ouverte."
+                            ActionState.COMPLETED -> ""
+                        }
+                        finish(suffix)
                     }
                 }
             }
