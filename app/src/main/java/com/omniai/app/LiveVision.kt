@@ -70,6 +70,12 @@ internal object LiveScreenState {
         turns.add(question.take(180) to answer.take(220))
         while (turns.size > 3) turns.removeAt(0)
     }
+    internal data class Snapshot(val id: Long, val bitmap: Bitmap, val text: String)
+    @Synchronized fun snapshot(expectedId: Long, now: Long = SystemClock.elapsedRealtime()): Snapshot? {
+        val current = frame?.takeIf { running && freshLiveFrame(it.at, now) && it.id == expectedId } ?: return null
+        val bitmap = current.image?.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        return Snapshot(current.id, bitmap, current.text)
+    }
     @Synchronized fun image(now: Long = SystemClock.elapsedRealtime()): Bitmap? =
         frame?.takeIf { running && freshLiveFrame(it.at, now) }?.image?.copy(Bitmap.Config.ARGB_8888, false)
     fun current(now: Long = SystemClock.elapsedRealtime()): String? {
