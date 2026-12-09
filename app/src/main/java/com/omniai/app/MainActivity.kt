@@ -1191,6 +1191,10 @@ class MainActivity : Activity() {
         button(if (hasAssistantRole()) "Assistant Android par défaut · OMNIAI"
             else "Définir OMNIAI comme assistant par défaut", primary = true) { requestAssistantRole() }
         button("Tester l’assistant vocal") { startActivity(Intent(this, VoiceToolActivity::class.java)) }
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            button("Ajouter le raccourci vocal aux réglages rapides") { addVoiceTile() }
+        }
+        label("Geste Assistant ou raccourci : ouvre le vocal depuis une autre application. L’écoute Hey OMNIAI reste limitée au panneau visible ; aucun micro permanent.")
         rowButton("Autorisations OMNIAI", Icon.SETTINGS) {
             tab = "account"
             showPage("access")
@@ -1212,6 +1216,26 @@ class MainActivity : Activity() {
         rowButton("Historique des actions", Icon.CLOCK) {
             tab = "account"
             showPage("history")
+        }
+    }
+
+    private fun addVoiceTile() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val manager = getSystemService(android.app.StatusBarManager::class.java)
+            val component = android.content.ComponentName(this, OmniaiVoiceTile::class.java)
+            runCatching {
+                manager.requestAddTileService(component, "OMNIAI vocal",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_omniai), mainExecutor) { result ->
+                    val message = when (result) {
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Raccourci ajouté."
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Raccourci déjà présent."
+                        else -> "Raccourci non ajouté. Tu peux utiliser la modification des réglages rapides."
+                    }
+                    if (!isFinishing && !isDestroyed) notice(message)
+                }
+            }.onFailure { notice("Ouvre les réglages rapides et ajoute OMNIAI vocal avec le bouton Modifier.") }
+        } else {
+            dialog("Raccourci OMNIAI vocal", "Déroule deux fois les réglages rapides Android, touche Modifier (crayon), puis ajoute OMNIAI vocal. Le raccourci ouvre le panneau vocal après déverrouillage.")
         }
     }
 
