@@ -49,6 +49,7 @@ internal class VoicePanel(
     private val app get() = context.applicationContext as OmniaiApplication
     private var localGeneration: AssistantOperation? = null
     private var proposedAction: VoiceCommand? = null
+    private var proposedTasks: List<TaskStep>? = null
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
     private var speechReady = false
@@ -124,8 +125,12 @@ internal class VoicePanel(
     }
     private val confirmAction = button("Confirmer l’action", Palette.cyan, Palette.onCyan) {
         val command = proposedAction
+        val tasks = proposedTasks
         clearProposal()
-        if (command != null && active && !isDeviceLocked(context)) runCommands(listOf(command), generation)
+        if (active && !isDeviceLocked(context)) {
+            if (tasks != null) runTaskPlan(tasks, generation)
+            else if (command != null) runCommands(listOf(command), generation)
+        }
     }.apply { visibility = GONE }
 
     init {
@@ -327,6 +332,7 @@ internal class VoicePanel(
         sentenceStream.clear()
         speechQueue.clear()
         cancelScreen?.invoke()
+        clearProposal()
         webSources.text = ""
         webSources.visibility = GONE
         resetWake()
@@ -575,6 +581,18 @@ internal class VoicePanel(
             return
         }
         val normalized = VoiceCommands.normalize(phrase)
+        if (TaskPlan.requested(phrase)) {
+            val tasks = TaskPlan.parse(phrase)
+            if (tasks == null) {
+                speak("Suite non reconnue ou non autorisée. Exemple : enchaîne : calcule deux fois trois puis recherche les planètes puis ouvre Chrome. Les ouvertures d’application et brouillons doivent être en dernier.")
+            } else {
+                proposedTasks = tasks
+                confirmAction.text = "Démarrer les tâches"
+                confirmAction.visibility = VISIBLE
+                speak(tasks.mapIndexed { index, step -> "${index + 1}. ${TaskPlan.label(step)}" }.joinToString("\n"))
+            }
+            return
+        }
         if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
             context.stopService(Intent(context, LiveVisionService::class.java))
             speak("Partage d’écran arrêté.")
@@ -593,8 +611,12 @@ internal class VoicePanel(
             } else searchPublicKnowledge(publicTopic, id)
             return
         }
-        if (visualFile == null && LiveScreenState.running && isScreenRequest(normalized) &&
-            !isImageTextRequest(normalized) && app.localAi.canLook) {
+        val liveId = LiveScreenState.frameId()
+        val liveContext = liveId?.let { LiveScreenState.context(it) }.orEmpty()
+        val liveQuestion = isScreenRequest(normalized) ||
+            (early == null && liveContext.isNotBlank() && liveVisualFollowup(normalized))
+        if (visualFile == null && LiveScreenState.running && liveQuestion &&
+            !isImageTextRequest(normalized) && app.localAi.canLook && liveId != null) {
             val snapshot = LiveScreenState.image()
             if (snapshot != null) {
                 val file = runCatching { try { storeVisionImage(context, snapshot) } finally { snapshot.recycle() } }.getOrElse {
@@ -603,17 +625,19 @@ internal class VoicePanel(
                 }
                 phase.text = "ANALYSE VISUELLE LOCALE"
                 status.text = "Analyse de la dernière image acceptée. Les petits détails peuvent être incertains."
-                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase)) { result ->
+                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase, liveContext)) { result ->
                     if (!active || generation != id || !LiveScreenState.running || isDeviceLocked(context)) return@lookTemporary
                     localGeneration = null
-                    speak(result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." })
+                    val answer = result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." }
+                    if (result.isSuccess) LiveScreenState.remember(liveId, phrase, answer)
+                    speak(answer)
                 }
                 localGeneration?.let(LiveScreenState::trackAnalysis)
                 return
             }
         }
         val explicitVisual = normalized.startsWith("analyse visuellement") && screenQuestion != null
-        if (visualFile == null && LiveScreenState.running && !explicitVisual && isScreenRequest(normalized)) {
+        if (visualFile == null && LiveScreenState.running && !explicitVisual && liveQuestion) {
             val current = LiveScreenState.current()
             if (current == null) {
                 speak("Aucun texte récent accessible. Vérifie que l’application partagée est visible et n’affiche pas de contenu privé.")
@@ -748,6 +772,69 @@ internal class VoicePanel(
         advance(0)
     }
 
+    private fun runTaskPlan(tasks: List<TaskStep>, id: Int) {
+        // A single explicit confirmation starts a bounded plan, never a model-generated action.
+        // Stop/replacement invalidates generation and cancels the current request.
+        speechId = ""
+        pendingSpeech = null
+        speaking = false
+        speech?.stop()
+        stopInterruption()
+        handler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        val completed = mutableListOf<String>()
+        val references = mutableListOf<String>()
+        fun valid() = active && id == generation && isShown && !isDeviceLocked(context)
+        fun finish(message: String = "") {
+            if (!valid()) return
+            speak((completed + listOf(message).filter { it.isNotBlank() }).joinToString("\n"))
+        }
+        fun advance(index: Int) {
+            if (!valid()) return
+            if (index == tasks.size) { finish(); return }
+            phase.text = "TÂCHE ${index + 1}/${tasks.size}"
+            val step = tasks[index]
+            status.text = (completed + TaskPlan.label(step)).joinToString("\n")
+            when (step) {
+                is TaskStep.Calculate -> {
+                    completed.add("${index + 1}. Résultat : ${step.answer}")
+                    handler.post { advance(index + 1) }
+                }
+                is TaskStep.Research -> {
+                    localGeneration = PublicWebSearch.compare(step.topic) { result ->
+                        if (!valid()) return@compare
+                        localGeneration = null
+                        val report = result.getOrNull()
+                        val found = report?.references.orEmpty()
+                        if (found.isEmpty()) {
+                            finish("Arrêt : aucune source exploitable pour la tâche ${index + 1}.")
+                            return@compare
+                        }
+                        found.take(3).forEach { ref ->
+                            references.add("Tâche ${index + 1} · ${ref.provider} : ${ref.title}\n${ref.url}")
+                        }
+                        webSources.text = references.joinToString("\n\n")
+                        android.text.util.Linkify.addLinks(webSources, android.text.util.Linkify.WEB_URLS)
+                        webSources.visibility = VISIBLE
+                        completed.add("${index + 1}. Extrait à vérifier · ${found.first().provider} : ${found.first().excerpt.take(300)}")
+                        handler.post { advance(index + 1) }
+                    }
+                }
+                is TaskStep.Android -> {
+                    val response = runner.perform(step.command)
+                    completed.add("${index + 1}. $response")
+                    if (step.command is VoiceCommand.Volume && response == "Volume multimédia réglé.") {
+                        handler.post { advance(index + 1) }
+                    } else {
+                        // All external handoffs are terminal; never claim the user's final action succeeded.
+                        finish(if (step.command is VoiceCommand.Volume) "Suite arrêtée." else "")
+                    }
+                }
+            }
+        }
+        advance(0)
+    }
+
     private fun interpretNaturally(phrase: String, id: Int) {
         status.text = "Chargement de l’IA locale…"
         if (!looksLikeAndroidRequest(phrase)) {
@@ -850,6 +937,7 @@ internal class VoicePanel(
     }
 
     private fun clearProposal() {
+        proposedTasks = null
         proposedAction = null
         confirmAction.visibility = GONE
     }
@@ -970,7 +1058,7 @@ internal class VoicePanel(
     private fun resumeListening(id: Int) {
         if (streamingReply || speechQueue.isNotEmpty()) return
         orb.listening(false)
-        if (!handsFree || proposedAction != null) return
+        if (!handsFree || proposedAction != null || proposedTasks != null) return
         handler.postDelayed({
             if (active && id == generation && handsFree && isShown && !isDeviceLocked(context)) listen()
         }, 220)
