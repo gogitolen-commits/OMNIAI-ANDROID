@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.omniai.app"
-        minSdk = if (experimentalStudio) 24 else 23
+        minSdk = 24
         targetSdk = 35
         versionCode = 22
         versionName = "3.0.0-preview.4"
