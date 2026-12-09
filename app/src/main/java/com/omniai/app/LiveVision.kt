@@ -31,21 +31,31 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
-// Only the latest accepted OCR text is retained, in RAM, during a visible session.
+// Only the latest privacy-filtered frame and text are retained in RAM during a visible session.
 internal object LiveScreenState {
     @Volatile var running = false
         private set
-    private data class Frame(val text: String, val at: Long)
+    private data class Frame(val text: String, val at: Long, val image: Bitmap?)
     @Volatile private var frame: Frame? = null
-    @Synchronized fun start() { frame = null; running = true }
-    @Synchronized fun clear() { frame = null }
-    @Synchronized fun stop() { running = false; frame = null }
-    @Synchronized fun update(text: String, at: Long = SystemClock.elapsedRealtime()) {
-        frame = if (running && text.isNotBlank() && !ScreenPrivacy.blocksText(text)) Frame(text.take(1800), at) else null
+    private var analysis: AssistantOperation? = null
+    @Synchronized fun start() { stop(); running = true }
+    @Synchronized fun clear() { frame?.image?.recycle(); frame = null }
+    @Synchronized fun stop() { running = false; analysis?.cancel(); analysis = null; clear() }
+    @Synchronized fun trackAnalysis(request: AssistantOperation) {
+        analysis?.cancel()
+        analysis = request
+        if (!running) { request.cancel(); analysis = null }
     }
+    @Synchronized fun update(text: String, at: Long = SystemClock.elapsedRealtime(), image: Bitmap? = null) {
+        clear()
+        frame = if (running && text.isNotBlank() && !ScreenPrivacy.blocksText(text)) Frame(text.take(1800), at, image)
+            else { image?.recycle(); null }
+    }
+    @Synchronized fun image(now: Long = SystemClock.elapsedRealtime()): Bitmap? =
+        frame?.takeIf { running && freshLiveFrame(it.at, now) }?.image?.copy(Bitmap.Config.ARGB_8888, false)
     fun current(now: Long = SystemClock.elapsedRealtime()): String? {
         val value = frame ?: return null
-        return value.text.takeIf { running && now - value.at in 0L..5_000L }
+        return value.text.takeIf { running && freshLiveFrame(value.at, now) }
     }
 }
 
@@ -66,7 +76,7 @@ class LiveVisionConsentActivity : Activity() {
             return
         }
         AlertDialog.Builder(this).setTitle("Démarrer Vision Live ?")
-            .setMessage("Choisis une application à partager si Android le propose. Sinon, tout l’écran peut être visible. Évite les écrans privés, mots de passe et paiements. OMNIAI lit localement le texte, sans sauvegarder ni transmettre les captures. Tu peux arrêter le partage dans la notification.")
+            .setMessage("Choisis une application à partager si Android le propose. Sinon, tout l’écran peut être visible. Évite les écrans privés, mots de passe et paiements. OMNIAI garde uniquement la dernière image acceptée et son texte en mémoire pendant la session. Sur ta demande, une image temporaire sert à l’analyse locale puis est supprimée ; aucune capture n’est synchronisée. Tu peux arrêter le partage dans la notification.")
             .setNegativeButton("Annuler") { _, _ -> finish() }
             .setPositiveButton("Continuer") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Durée de Vision Live")
@@ -134,7 +144,7 @@ class LiveVisionService : Service() {
     private val watchdog = object : Runnable {
         override fun run() {
             if (stopping) return
-            if (isDeviceLocked(this@LiveVisionService) ||
+            if (Build.VERSION.SDK_INT < 29 || isDeviceLocked(this@LiveVisionService) ||
                 !getSystemService(NotificationManager::class.java).areNotificationsEnabled() ||
                 getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE ||
                 SystemClock.elapsedRealtime() - startedAt >= durationMinutes * 60_000L) {
@@ -203,6 +213,7 @@ class LiveVisionService : Service() {
         return START_NOT_STICKY
     }
 
+    @androidx.annotation.RequiresApi(26)
     private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Vision Live · partage d’écran", NotificationManager.IMPORTANCE_LOW))
@@ -277,12 +288,20 @@ class LiveVisionService : Service() {
             bitmap.recycle(); busy = false; LiveScreenState.clear(); return
         }
         task.addOnCompleteListener {
-            bitmap.recycle()
             busy = false
             if (!stopping && visible && version == epoch && !isDeviceLocked(this)) {
-                if (it.isSuccessful) LiveScreenState.update(it.result.text, now)
+                if (it.isSuccessful) {
+                    val text = it.result.text
+                    val preview = if (text.isNotBlank() && !ScreenPrivacy.blocksText(text)) runCatching {
+                        val (w, h) = visionDimensions(bitmap.width, bitmap.height)
+                        val resized = Bitmap.createScaledBitmap(bitmap, w, h, true)
+                        if (resized === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else resized
+                    }.getOrNull() else null
+                    LiveScreenState.update(text, now, preview)
+                }
                 else LiveScreenState.clear()
             }
+            bitmap.recycle()
             if (stopping) closeRecognizer()
         }
     }
@@ -305,7 +324,8 @@ class LiveVisionService : Service() {
         projection?.let { p -> runCatching { p.unregisterCallback(callback); p.stop() } }
         projection = null
         closeRecognizer()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
+        else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
 
@@ -328,3 +348,5 @@ internal fun liveDuration(minutes: Int): Int = if (minutes in listOf(2, 5, 10)) 
 
 internal fun liveReadInterval(powerSave: Boolean, thermal: Int): Long =
     if (powerSave || thermal >= 3) 3_000L else 1_000L
+
+internal fun freshLiveFrame(at: Long, now: Long): Boolean = now - at in 0L..5_000L

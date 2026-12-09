@@ -60,6 +60,12 @@ internal class VoicePanel(
     private var listeningSince = 0L
     private var stopRecognizer: SpeechRecognizer? = null
     private var speaking = false
+    private var speechSequence = 0L
+    private var speechId = ""
+    private var streamDisplay: String? = null
+    private var streamingReply = false
+    private val sentenceStream = SpokenSentences()
+    private val speechQueue = ArrayDeque<String>()
     private var visualFile: File? = null
     private val visualTurns = mutableListOf<Pair<String, String>>()
     private val voiceTurns = ArrayDeque<LocalAiTurn>()
@@ -315,6 +321,11 @@ internal class VoicePanel(
     }
 
     fun pauseForMedia() {
+        streamingReply = false
+        speechId = ""
+        streamDisplay = null
+        sentenceStream.clear()
+        speechQueue.clear()
         cancelScreen?.invoke()
         webSources.text = ""
         webSources.visibility = GONE
@@ -531,6 +542,11 @@ internal class VoicePanel(
     }
 
     private fun execute(phrase: String) {
+        streamingReply = false
+        speechId = ""
+        streamDisplay = null
+        sentenceStream.clear()
+        speechQueue.clear()
         resetWake()
         if (isDeviceLocked(context)) {
             status.text = "Déverrouille l’appareil pour continuer."
@@ -576,6 +592,25 @@ internal class VoicePanel(
                 speak("Je peux rechercher des connaissances publiques, sans données privées ni recherches à risque.")
             } else searchPublicKnowledge(publicTopic, id)
             return
+        }
+        if (visualFile == null && LiveScreenState.running && isScreenRequest(normalized) &&
+            !isImageTextRequest(normalized) && app.localAi.canLook) {
+            val snapshot = LiveScreenState.image()
+            if (snapshot != null) {
+                val file = runCatching { try { storeVisionImage(context, snapshot) } finally { snapshot.recycle() } }.getOrElse {
+                    speak("L’image temporaire n’a pas pu être préparée. Vérifie le stockage disponible.")
+                    return
+                }
+                phase.text = "ANALYSE VISUELLE LOCALE"
+                status.text = "Analyse de la dernière image acceptée. Les petits détails peuvent être incertains."
+                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase)) { result ->
+                    if (!active || generation != id || !LiveScreenState.running || isDeviceLocked(context)) return@lookTemporary
+                    localGeneration = null
+                    speak(result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." })
+                }
+                localGeneration?.let(LiveScreenState::trackAnalysis)
+                return
+            }
         }
         val explicitVisual = normalized.startsWith("analyse visuellement") && screenQuestion != null
         if (visualFile == null && LiveScreenState.running && !explicitVisual && isScreenRequest(normalized)) {
@@ -739,26 +774,34 @@ internal class VoicePanel(
 
     private fun searchPublicKnowledge(topic: String, id: Int) {
         phase.text = "RECHERCHE INTERNET"
-        status.text = "Consultation du fournisseur adapté à ta demande…"
-        localGeneration = PublicWebSearch.lookup(topic) { result ->
-            if (!active || generation != id || isDeviceLocked(context)) return@lookup
+        status.text = "Consultation des sources pertinentes…"
+        localGeneration = PublicWebSearch.compare(topic) { result ->
+            if (!active || generation != id || isDeviceLocked(context)) return@compare
             localGeneration = null
-            val sources = result.getOrElse {
-                speak(it.message?.takeIf { message -> message.startsWith("Lieu ambigu") || message.startsWith("Indique un pays") } ?: "La recherche en ligne est indisponible. Vérifie ta connexion et réessaie.")
-                return@lookup
+            val report = result.getOrElse {
+                speak("Recherche indisponible : ${it.message?.take(180).orEmpty()}")
+                return@compare
             }
+            val sources = report.references
             if (sources.isEmpty()) {
-                speak("Je n’ai trouvé aucune source exploitable. Essaie un sujet plus précis.")
-                return@lookup
+                speak("Aucune source exploitable. " + report.failures.joinToString(" ").take(240))
+                return@compare
             }
-            val first = sources.first()
-            val answer = "D’après ${first.provider}, ${first.title} : ${first.excerpt}"
-            speak(answer)
-            webSources.text = sources.joinToString("\n\n", prefix = "Sources consultées\n") {
-                it.provider + " · " + it.title + "\n" + it.url
-            }
+            webSources.text = sources.mapIndexed { index, ref ->
+                "[${index + 1}] ${ref.provider} · ${ref.title}\n${ref.url}"
+            }.joinToString("\n\n", prefix = "Sources reçues · extraits à vérifier\n") +
+                if (report.failures.isNotEmpty()) "\n\nIndisponibles : " + report.failures.joinToString(" ; ") else ""
             android.text.util.Linkify.addLinks(webSources, android.text.util.Linkify.WEB_URLS)
             webSources.visibility = VISIBLE
+            val fallback = sources.take(2).mapIndexed { index, ref -> "[${index + 1}] ${ref.provider} : ${ref.excerpt}" }.joinToString("\n")
+            if (!app.localAi.canGenerate) { speak(fallback); return@compare }
+            phase.text = "SYNTHÈSE DES SOURCES"
+            localGeneration = app.localAi.generateFast(webSynthesisPrompt(topic, sources), 192) { answer ->
+                if (!active || generation != id || isDeviceLocked(context)) return@generateFast
+                localGeneration = null
+                val summary = answer.getOrNull()?.takeIf { validWebSynthesis(it, minOf(4, sources.size)) }
+                speak(if (summary != null) "Synthèse locale des extraits, à vérifier. $summary" else fallback)
+            }
         }
     }
 
@@ -770,17 +813,39 @@ internal class VoicePanel(
                 voiceTurns.lastOrNull { it.role == "user" }?.content.orEmpty())
                 .map { it.data.optString("content") }
         } else emptyList()
-        localGeneration = app.localAi.generate(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), voiceTokenBudget(phrase)) { result ->
-            if (!active || generation != id || isDeviceLocked(context)) return@generate
+        streamingReply = true
+        sentenceStream.clear()
+        speechQueue.clear()
+        localGeneration = app.localAi.generateStreaming(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), voiceTokenBudget(phrase), { partial ->
+            if (active && generation == id && !isDeviceLocked(context)) {
+                streamDisplay = partial
+                speechQueue.addAll(sentenceStream.take(partial))
+                drainSpeech()
+                status.text = partial
+            }
+        }) { result ->
+            if (!active || generation != id || isDeviceLocked(context)) return@generateStreaming
             localGeneration = null
             val reply = result.getOrElse { it.message ?: "Le modèle n’a pas pu répondre. Tu peux réessayer." }
             if (result.isSuccess) {
                 voiceTurns.addLast(LocalAiTurn("user", phrase))
                 voiceTurns.addLast(LocalAiTurn("assistant", reply))
-                while (voiceTurns.size > 6) voiceTurns.removeFirst()
-            }
+                while (voiceTurns.size > 10) voiceTurns.removeFirst()
+                speechQueue.addAll(sentenceStream.take(reply, finished = true))
+            } else speechQueue.add("La génération s’est interrompue. $reply")
+            streamingReply = false
+            streamDisplay = reply
+            drainSpeech()
             status.text = reply
-            speak(reply)
+            if (!speaking && pendingSpeech == null && speechQueue.isEmpty()) resumeListening(id)
+        }
+    }
+
+    private fun drainSpeech() {
+        if (speechUnavailable) { speechQueue.clear(); return }
+        if (!speaking && pendingSpeech == null && speechQueue.isNotEmpty()) {
+            speak(speechQueue.removeFirst())
+            streamDisplay?.let { status.text = it }
         }
     }
 
@@ -831,6 +896,7 @@ internal class VoicePanel(
                     if (active && created != null && speech === created) {
                         speechReady = result == TextToSpeech.SUCCESS
                         speechUnavailable = !speechReady
+                        if (speechUnavailable) speechQueue.clear()
                         if (speechReady) {
                             installSpeechListener()
                             playPendingSpeech()
@@ -859,20 +925,29 @@ internal class VoicePanel(
             voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
         if (!set) {
+            speechUnavailable = true
+            speechQueue.clear()
             phase.text = "RÉPONSE ÉCRITE · VOIX FRANÇAISE LOCALE ABSENTE"
             return resumeListening(id)
         }
         engine.setSpeechRate(1.0f)
+        speechId = "omniai-$id-${++speechSequence}"
         speaking = engine.speak(frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength()),
-            TextToSpeech.QUEUE_FLUSH, null, "omniai-$id") == TextToSpeech.SUCCESS
-        if (!speaking) resumeListening(id)
+            TextToSpeech.QUEUE_FLUSH, null, speechId) == TextToSpeech.SUCCESS
+        if (!speaking) {
+            speechId = ""
+            speechUnavailable = true
+            speechQueue.clear()
+            phase.text = "RÉPONSE ÉCRITE · VOIX INDISPONIBLE"
+            resumeListening(id)
+        }
     }
 
     private fun installSpeechListener() {
         speech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) {
                 handler.post {
-                    if (speaking && utteranceId == "omniai-$generation") monitorInterruption(generation)
+                    if (speaking && utteranceId == speechId) monitorInterruption(generation)
                 }
             }
             override fun onDone(utteranceId: String) = finished(utteranceId)
@@ -880,10 +955,12 @@ internal class VoicePanel(
             override fun onError(utteranceId: String) = finished(utteranceId)
             private fun finished(id: String) {
                 handler.post {
-                    if (id == "omniai-$generation") {
+                    if (id == speechId) {
+                        speechId = ""
                         speaking = false
                         stopInterruption()
-                        resumeListening(generation)
+                        drainSpeech()
+                        if (!speaking && pendingSpeech == null && speechQueue.isEmpty()) resumeListening(generation)
                     }
                 }
             }
@@ -891,6 +968,7 @@ internal class VoicePanel(
     }
 
     private fun resumeListening(id: Int) {
+        if (streamingReply || speechQueue.isNotEmpty()) return
         orb.listening(false)
         if (!handsFree || proposedAction != null) return
         handler.postDelayed({
@@ -935,10 +1013,19 @@ internal class VoicePanel(
                     return
                 }
                 speaking = false
+                speechId = ""
+                streamDisplay = null
                 speech?.stop()
                 stopInterruption()
+                localGeneration?.cancel()
+                localGeneration = null
+                streamingReply = false
+                speechQueue.clear()
+                sentenceStream.clear()
+                pendingSpeech = null
+                generation++
                 status.text = "Réponse interrompue."
-                if (final && !next.isNullOrBlank()) execute(next) else resumeListening(id)
+                if (final && !next.isNullOrBlank()) execute(next) else resumeListening(generation)
             }
         })
         runCatching { mic.startListening(recognitionIntent()) }.onFailure { stopInterruption() }

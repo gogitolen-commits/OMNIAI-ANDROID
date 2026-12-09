@@ -1,0 +1,18 @@
+[
+  {
+    "question": "Explique en deux phrases pourquoi le ciel est bleu.",
+    "http": 200,
+    "first_seconds": 7.079,
+    "total_seconds": 55.988,
+    "response": "Le ciel est bleu car la lumière blanche, qui contient toutes les couleurs de l' спекre, est déformée par les molécules d'eau et d'azote présentes dans l'air. Ces particules absorbent certaines longueurs d'onde (comme le rouge) et en réfléchissent d'autres (comme le bleu), créant cette couleur distinctive.",
+    "stopped": true
+  },
+  {
+    "question": "Quelle est la capitale du Gabon ? Réponds en une phrase.",
+    "http": 200,
+    "first_seconds": 1.322,
+    "total_seconds": 2.579,
+    "response": "La capitale de Gabon est Brazzaville.",
+    "stopped": true
+  }
+]

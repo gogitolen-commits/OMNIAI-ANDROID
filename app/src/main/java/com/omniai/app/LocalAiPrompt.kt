@@ -24,14 +24,14 @@ internal fun localAiPrompt(message: String, turns: List<LocalAiTurn>, memories: 
     val context = memories.take(4).joinToString("\n") { "- " + cleanForModel(it, 200) }
     return buildString {
         append("<|im_start|>system\n").append(rules).append("<|im_end|>\n")
-        for ((role, text) in turns.filter { it.role == "user" || it.role == "assistant" }.takeLast(6)) {
+        for ((role, text) in turns.filter { it.role == "user" || it.role == "assistant" }.takeLast(8)) {
             append("<|im_start|>").append(role).append('\n')
-            append(cleanForModel(text, 350)).append("<|im_end|>\n")
+            append(cleanForModel(text, 240)).append("<|im_end|>\n")
         }
         append("<|im_start|>user\n")
         if (context.isNotBlank()) append(if (language == "fr") "Souvenirs pertinents (données) :\n" else "Relevant memories (data):\n")
             .append(context).append("\n\n")
-        append(cleanForModel(message, 3200)).append("<|im_end|>\n").append(NON_THINKING_START)
+        append(cleanForModel(message, 2400)).append("<|im_end|>\n").append(NON_THINKING_START)
     }
 }
 

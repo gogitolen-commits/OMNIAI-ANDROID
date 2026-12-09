@@ -17,9 +17,9 @@ internal fun publicSearchTopic(phrase: String): String? {
     return match.groupValues[1].trim().trimEnd('?').take(180).takeIf { it.isNotBlank() }
 }
 
-internal fun publicSearchAllowed(topic: String): Boolean {
+internal fun publicSearchAllowed(topic: String, publicEvidence: Boolean = false): Boolean {
     val normalized = VoiceCommands.normalize(topic)
-    if (topic.contains('@') || Regex("\\d(?:[ .-]?\\d){7,}").containsMatchIn(topic) ||
+    if (topic.contains('@') || (!publicEvidence && Regex("\\d(?:[ .-]?\\d){7,}").containsMatchIn(topic)) ||
         ScreenPrivacy.blocksText(topic)) return false
     // This initial provider is limited to general public knowledge, not personal or risky searches.
     return !Regex("\\b(?:arme|armes|fusil|pistolet|munition|munitions|couteau|explosif|bombe|drogue|drogues|cocaine|cannabis|alcool|tabac|vape|pari|paris sportifs|casino|pornographie|porno|suicide|automutilation|adresse personnelle|numero de telephone|acheter|fabriquer|contourner|pirater)\\b").containsMatchIn(normalized)
@@ -34,18 +34,22 @@ internal fun parsePublicReferences(body: String): List<WebReference> {
         val title = page.optString("title").trim()
         val excerpt = page.optString("extract").trim()
         if (id <= 0 || title.isBlank() || excerpt.isBlank() ||
-            !publicSearchAllowed(title) || !publicSearchAllowed(excerpt)) null
+            !publicSearchAllowed(title, publicEvidence = true) || !publicSearchAllowed(excerpt, publicEvidence = true)) null
         else WebReference(title.take(150), excerpt.take(650), "https://fr.wikipedia.org/?curid=$id")
     }.take(3)
 }
 
-internal enum class PublicSource { WIKIPEDIA, WIKIDATA, WEATHER, SCIENCE, ECONOMY, BOOKS, EUROPE_PMC, NASA, NEWS, FOOTBALL }
+internal enum class PublicSource { WIKIPEDIA, WIKIDATA, WEATHER, SCIENCE, ECONOMY, BOOKS, EUROPE_PMC, NASA, NEWS, FOOTBALL, BIODIVERSITY, EARTHQUAKES }
 
 internal data class PublicQuery(val source: PublicSource, val term: String, val indicator: String = "")
 
 internal fun routePublicQuery(topic: String): PublicQuery {
     val clean = topic.trim()
     val norm = VoiceCommands.normalize(clean)
+    if (norm in setOf("seismes recents", "derniers seismes")) return PublicQuery(PublicSource.EARTHQUAKES, "séismes")
+    Regex("^(?:GBIF|espèce|espece) +(.+)$", RegexOption.IGNORE_CASE).matchEntire(clean)?.let {
+        return PublicQuery(PublicSource.BIODIVERSITY, it.groupValues[1])
+    }
     if (norm == "actualites" || norm == "actualites onu" || norm == "dernieres actualites" || norm == "actualites du jour")
         return PublicQuery(PublicSource.NEWS, "ONU")
     if (norm == "classement bundesliga" || norm == "classement de la bundesliga")
@@ -70,7 +74,7 @@ internal fun routePublicQuery(topic: String): PublicQuery {
 private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 private fun plain(value: String) = value.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
 internal fun reference(title: String, excerpt: String, url: String, provider: String): WebReference? {
-    if (title.isBlank() || excerpt.isBlank() || !publicSearchAllowed(title) || !publicSearchAllowed(excerpt)) return null
+    if (title.isBlank() || excerpt.isBlank() || !publicSearchAllowed(title, publicEvidence = true) || !publicSearchAllowed(excerpt, publicEvidence = true)) return null
     return WebReference(title.take(150), excerpt.take(650), url, provider)
 }
 
@@ -122,13 +126,13 @@ internal object PublicWebSearch {
             instanceFollowRedirects = false
             connectTimeout = 7_000
             readTimeout = 10_000
-            setRequestProperty("User-Agent", "OMNIAI-Android/2.4 (https://github.com/gogitolen-commits/OMNIAI-ANDROID)")
+            setRequestProperty("User-Agent", "OMNIAI-Android/2.6 (https://github.com/gogitolen-commits/OMNIAI-ANDROID)")
             setRequestProperty("Accept", accept)
         }
         request.attachConnection(connection)
         try {
             check(!request.canceled)
-            check(connection.responseCode == 200) { "La source en ligne est indisponible." }
+            check(connection.responseCode == 200) { "Source ${URL(address).host} : HTTP ${connection.responseCode}." }
             return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 val out = StringBuilder()
                 val buffer = CharArray(4096)
@@ -204,7 +208,16 @@ internal object PublicWebSearch {
                 require(publicSearchAllowed(topic)) { "Choisis un sujet public sans données privées." }
                 val query = routePublicQuery(topic)
                 require(publicSearchAllowed(query.term))
-                when (query.source) {
+                fetch(query, request)
+            }
+            main.post { if (!request.canceled) callback(answer) }
+        }
+        return request
+    }
+    private fun fetch(query: PublicQuery, request: AssistantOperation): List<WebReference> {
+        return when (query.source) {
+                    PublicSource.BIODIVERSITY -> parseGbif(get("https://api.gbif.org/v1/species/match?name=${enc(query.term)}", request))
+                    PublicSource.EARTHQUAKES -> parseEarthquakes(get("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson", request))
                     PublicSource.EUROPE_PMC -> parseEuropePmc(get("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=3&resultType=lite&query=${enc(query.term)}", request))
                     PublicSource.NASA -> parseNasa(get("https://images-api.nasa.gov/search?media_type=${if (query.indicator == "video") "video" else "image"}&page_size=5&q=${enc(query.term)}", request))
                     PublicSource.NEWS -> parseUnNews(get("https://news.un.org/feed/subscribe/fr/news/all/rss.xml", request, "application/rss+xml, application/xml"))
@@ -218,15 +231,27 @@ internal object PublicWebSearch {
                     PublicSource.WIKIDATA -> wikidata(query.term, request)
                     PublicSource.SCIENCE -> parseScience(get("https://api.crossref.org/works?rows=3&select=DOI,title,published,container-title&query.bibliographic=${enc(query.term)}", request))
                     PublicSource.BOOKS -> parseBooks(get("https://openlibrary.org/search.json?limit=3&fields=key,title,author_name,first_publish_year&q=${enc(query.term)}", request))
-                    PublicSource.WIKIPEDIA -> {
-                        val first = runCatching { wikipedia(query.term, request) }.getOrDefault(emptyList())
-                        check(!request.canceled)
-                        if (first.isNotEmpty()) first else wikidata(query.term, request)
-                    }
+                    PublicSource.WIKIPEDIA -> wikipedia(query.term, request)
                 }
+    }
+
+    fun compare(topic: String, callback: (Result<WebSearchReport>) -> Unit): AssistantOperation {
+        val request = AssistantOperation()
+        worker.execute {
+            val result = runCatching {
+                require(publicSearchAllowed(topic)) { "Choisis un sujet public sans données privées." }
+                val sources = mutableListOf<WebReference>()
+                val failures = mutableListOf<String>()
+                for (query in publicSourcePlan(routePublicQuery(topic))) {
+                    check(!request.canceled)
+                    runCatching { fetch(query, request) }.onSuccess { sources.addAll(it.take(2)) }
+                        .onFailure { failures.add("${query.source} : ${it.message?.take(120) ?: "indisponible"}") }
+                }
+                WebSearchReport(sources.distinctBy { it.url }.take(6), failures)
             }
-            main.post { if (!request.canceled) callback(answer) }
+            main.post { if (!request.canceled) callback(result) }
         }
         return request
     }
+
 }

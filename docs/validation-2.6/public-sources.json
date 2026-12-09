@@ -1,0 +1,119 @@
+[
+  {
+    "provider": "Wikipedia",
+    "url": "https://fr.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrsearch=photosynthese&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&exchars=650",
+    "http": 200,
+    "bytes": 1633,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.95
+  },
+  {
+    "provider": "Wikidata",
+    "url": "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=fr&uselang=fr&limit=3&search=Gabon",
+    "http": 200,
+    "bytes": 1369,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.55
+  },
+  {
+    "provider": "Open-Meteo geocoding",
+    "url": "https://geocoding-api.open-meteo.com/v1/search?name=Libreville&count=3&language=fr&format=json",
+    "http": 200,
+    "bytes": 561,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.28
+  },
+  {
+    "provider": "Open-Meteo weather",
+    "url": "https://api.open-meteo.com/v1/forecast?latitude=0.39&longitude=9.45&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=auto",
+    "http": 200,
+    "bytes": 442,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.22
+  },
+  {
+    "provider": "World Bank",
+    "url": "https://api.worldbank.org/v2/country/GA/indicator/SP.POP.TOTL?format=json&mrnev=1&per_page=1",
+    "http": 200,
+    "bytes": 273,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 0.4
+  },
+  {
+    "provider": "Crossref",
+    "url": "https://api.crossref.org/works?rows=3&select=DOI,title,published,container-title&query.bibliographic=photosynthesis",
+    "http": 200,
+    "bytes": 786,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 2.98
+  },
+  {
+    "provider": "Open Library",
+    "url": "https://openlibrary.org/search.json?limit=3&fields=key,title,author_name,first_publish_year&q=astronomy",
+    "http": 200,
+    "bytes": 639,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.17
+  },
+  {
+    "provider": "Europe PMC",
+    "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=3&resultType=lite&query=photosynthesis",
+    "http": 200,
+    "bytes": 2473,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 5.37
+  },
+  {
+    "provider": "NASA",
+    "url": "https://images-api.nasa.gov/search?media_type=image&page_size=5&q=Saturn",
+    "http": 200,
+    "bytes": 3920,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.95
+  },
+  {
+    "provider": "UN News",
+    "url": "https://news.un.org/feed/subscribe/fr/news/all/rss.xml",
+    "http": 200,
+    "bytes": 38598,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.41
+  },
+  {
+    "provider": "OpenLigaDB",
+    "url": "https://api.openligadb.de/getbltable/bl1/2026",
+    "http": 200,
+    "bytes": 5220,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.43
+  },
+  {
+    "provider": "GBIF",
+    "url": "https://api.gbif.org/v1/species/match?name=Panthera%20leo",
+    "http": 200,
+    "bytes": 433,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.73
+  },
+  {
+    "provider": "USGS",
+    "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson",
+    "http": 200,
+    "bytes": 33078,
+    "bounded": true,
+    "parse_ok": true,
+    "seconds": 1.48
+  }
+]

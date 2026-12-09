@@ -66,6 +66,8 @@ jobs:
           grep -Fx 'lib/arm64-v8a/libomniai_inference.so' apk-files.txt
           grep -Fx 'lib/arm64-v8a/libomniai_vision.so' apk-files.txt
           grep -Fx 'lib/arm64-v8a/libmtmd.so' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libomniai_server.so' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libllama-server-impl.so' apk-files.txt
           "$tools/aapt2" dump resources "$apk" > apk-resources.txt
           grep -F 'drawable/ic_omniai' apk-resources.txt
           mkdir -p dist

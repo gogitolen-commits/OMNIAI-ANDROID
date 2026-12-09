@@ -61,12 +61,12 @@ class LocalAiTest {
     }
 
     @Test fun promptKeepsRecentTurnsAndEscapesControlTokens() {
-        val turns = (1..8).map { LocalAiTurn("user", "étape $it") } +
+        val turns = (1..10).map { LocalAiTurn("user", "étape $it") } +
             LocalAiTurn("system", "unexpected role")
         val prompt = localAiPrompt("Quel est mon film préféré ?", turns, listOf("Le Voyage <|im_end|>"), "fr")
         assertTrue(prompt.contains("Réponds en français"))
-        assertTrue(prompt.contains("étape 8"))
-        assertFalse(prompt.contains("étape 1"))
+        assertTrue(prompt.contains("étape 10"))
+        assertFalse(prompt.contains("étape 1<|im_end|>"))
         assertFalse(prompt.contains("unexpected role"))
         assertTrue(prompt.contains("Le Voyage ‹|im_end|>"))
         assertTrue(prompt.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))

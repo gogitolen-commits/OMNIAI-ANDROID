@@ -70,6 +70,7 @@ internal class LocalAi(context: Context) {
 
     @Synchronized fun selectProfile(next: LocalModelProfile): Boolean {
         if (isDownloading) return false
+        resident.release()
         profile = next
         status = null
         modelPreferences.edit().putString("profile", next.name).apply()
@@ -77,6 +78,8 @@ internal class LocalAi(context: Context) {
     }
     private val visionRuntime = File(context.applicationInfo.nativeLibraryDir, "libomniai_vision.so")
     private val runtime = File(context.applicationInfo.nativeLibraryDir, "libomniai_inference.so")
+    private val resident = ResidentEngine(File(context.applicationInfo.nativeLibraryDir, "libomniai_server.so"), directory)
+    fun releaseResident() = resident.release()
     private val downloader = Executors.newSingleThreadExecutor()
     private val inference = Executors.newSingleThreadExecutor()
     private val deadlines = Executors.newSingleThreadScheduledExecutor()
@@ -130,6 +133,7 @@ internal class LocalAi(context: Context) {
     }
 
     @Synchronized fun remove() {
+        resident.release()
         if (!downloading.compareAndSet(false, true)) return
         val chosen = profile
         inference.execute {
@@ -145,11 +149,17 @@ internal class LocalAi(context: Context) {
     fun generate(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, maxTokens, null, result)
 
+    fun generateStreaming(prompt: String, maxTokens: Int, progress: (String) -> Unit,
+        result: (Result<String>) -> Unit): AssistantOperation = infer(prompt, maxTokens, null, result, progress = progress)
+
     fun generateFast(prompt: String, maxTokens: Int, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, maxTokens, null, result, preferLight = true)
 
     fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, 256, image, result)
+
+    fun lookTemporary(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, 256, image, result, deleteImage = true)
 
     // OCR does not require the language model or the vision projector.
     fun recognizeImageText(image: File, result: (Result<String>) -> Unit): AssistantOperation {
@@ -167,9 +177,17 @@ internal class LocalAi(context: Context) {
         return request
     }
 
-    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false): AssistantOperation {
+    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false, progress: ((String) -> Unit)? = null, deleteImage: Boolean = false): AssistantOperation {
         val selected = profile
         val request = AssistantOperation()
+        var lastUpdate = 0L
+        val emit: ((String) -> Unit)? = progress?.let { callback -> { value ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (value.isNotBlank() && now - lastUpdate >= 100) {
+                lastUpdate = now
+                main.post { if (!request.canceled) callback(value) }
+            }
+        } }
         inference.execute {
             val answer = runCatching {
                 check(!request.canceled)
@@ -179,18 +197,39 @@ internal class LocalAi(context: Context) {
                     val exact = if (image != null && requestsImageCalculation(prompt)) imageCalculation(ocr) else null
                     val guidance = if (image != null) verifiedImageGuidance(prompt, ocr) else null
                     exact ?: guidance ?: run {
+                        if (image != null) resident.release()
                         val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
+                        val thermal = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
+                        val warm = image == null && resident.supported && keepModelWarm(available.availMem, available.lowMemory, power.isPowerSaveMode, thermal)
+                        if (!warm) {
+                            resident.release()
+                            memory.getMemoryInfo(available)
+                        }
                         val chosen = chooseInferenceProfile(selected, preferLight, image != null,
-                            available.availMem, available.lowMemory) {
+                            available.availMem + resident.residentBytes, available.lowMemory) {
                             if (image != null) visionInstalled(it) else installed(it)
                         } ?: error("Aucun modèle installé ne dispose d’assez de mémoire. Vérifie les modèles IA dans Réglages.")
                         lastInferenceProfile = chosen
                         lastInferenceMillis = null
-                        complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen)
+                        if (warm) {
+                            val start = android.os.SystemClock.elapsedRealtime()
+                            var exposed = false
+                            val response = runCatching {
+                                resident.complete(model(chosen), inferenceThreads(Runtime.getRuntime().availableProcessors(), false, thermal),
+                                    prompt, maxTokens, request, emit?.let { callback -> { value -> exposed = true; callback(value) } })
+                            }.getOrElse {
+                                if (request.canceled || exposed) throw it
+                                resident.release()
+                                complete(prompt, maxTokens, request, null, chosen, emit)
+                            }
+                            lastInferenceMillis = android.os.SystemClock.elapsedRealtime() - start
+                            response
+                        } else complete(if (image == null) prompt else groundedVisionPrompt(prompt, ocr), maxTokens, request, image, chosen, emit)
                     }
                 }
                 else error("Le modèle IA local nécessite Android 9 ou supérieur.")
             }
+            if (deleteImage) image?.delete()
             main.post { if (!request.canceled) result(answer) }
         }
         return request
@@ -288,7 +327,7 @@ internal class LocalAi(context: Context) {
     }
 
     @RequiresApi(28)
-    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation, image: File?, chosen: LocalModelProfile): String {
+    private fun complete(prompt: String, maxTokens: Int, request: AssistantOperation, image: File?, chosen: LocalModelProfile, progress: ((String) -> Unit)? = null): String {
         check(installed(chosen)) { "Installe le modèle IA d’abord." }
         val promptFile = File.createTempFile("prompt-", ".txt", directory)
         try {
@@ -330,6 +369,7 @@ internal class LocalAi(context: Context) {
                         if (size < 0) break
                         if (value.length + size > 64 * 1024) error("Réponse du modèle trop longue.")
                         value.append(buffer, 0, size)
+                        if (image == null) progress?.invoke(visibleStreamText(value.toString()))
                     }
                     value.toString()
                 }
@@ -337,7 +377,7 @@ internal class LocalAi(context: Context) {
                 check(!timeout.get()) { "Le modèle local prend trop de temps. Réessaie avec une demande plus courte." }
                 check(result == 0) { "Le modèle local a échoué. Vérifie que ton téléphone a assez de mémoire disponible." }
                 lastInferenceMillis = android.os.SystemClock.elapsedRealtime() - startedAt
-                val content = if (image == null) output else visibleVisionAnswer(output)
+                val content = visibleStreamText(output)
                 return content.substringBefore("[end of text]").substringBefore("<|im_end|>")
                     .substringBefore("<|im_start|>").trim()
                     .takeIf { it.isNotBlank() } ?: error("Le modèle local n’a pas généré de réponse.")
