@@ -26,7 +26,6 @@ class OmniaiVoiceTile : TileService() {
         else openVoice()
     }
 
-    @Suppress("DEPRECATION")
     private fun openVoice() {
         if (isDeviceLocked(this)) return
         val intent = Intent(this, VoiceToolActivity::class.java)
@@ -36,6 +35,17 @@ class OmniaiVoiceTile : TileService() {
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 47, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-        } else startActivityAndCollapse(intent)
+        } else {
+            openLegacy(intent)
+        }
+    }
+
+    // Android 7–13 only: the PendingIntent overload does not exist before API 34.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openLegacy(intent: Intent) {
+        if (Build.VERSION.SDK_INT in 24..33 && !isDeviceLocked(this)) {
+            startActivityAndCollapse(intent)
+        }
     }
 }
