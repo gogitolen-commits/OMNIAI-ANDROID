@@ -21,6 +21,17 @@ class WakeTrialActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var install: Button
     private lateinit var start: Button
+    private lateinit var trialStatus: TextView
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val observer = object : Runnable {
+        override fun run() {
+            val state = WakeTrialService.currentStatus
+            trialStatus.text = state.label
+            start.isEnabled = !installing && WakeModel.ready(this@WakeTrialActivity) &&
+                state != WakeTrialStatus.STARTING && state != WakeTrialStatus.LISTENING
+            handler.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +55,7 @@ class WakeTrialActivity : Activity() {
         label("Détection locale pendant 5 minutes au maximum, dans les autres applications, téléphone déverrouillé. Le micro reste signalé par Android et une notification avec Arrêter. Aucun enregistrement ni envoi audio. Après le premier mot reconnu, l’écoute s’arrête. La détection du nom peut échouer.")
         label("Le modèle français Vosk est gratuit (Apache 2.0). Téléchargement d’environ 42 Mo, espace libre supplémentaire requis.")
         status = label("")
+        trialStatus = label(WakeTrialService.currentStatus.label)
         install = button("Installer le modèle vocal") { installModel() }
         start = button("Activer l’écoute · 5 min") { consent() }
         button("Arrêter l’écoute") {
@@ -58,13 +70,21 @@ class WakeTrialActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::start.isInitialized && !installing) refresh()
+        handler.removeCallbacks(observer)
+        handler.post(observer)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(observer)
+        super.onPause()
     }
 
     private fun refresh() {
         val ready = WakeModel.ready(this)
         status.text = if (ready) "Modèle installé. Tu choisis quand activer l’écoute." else "Modèle non installé."
         install.isEnabled = !ready && !installing
-        start.isEnabled = ready && !installing
+        val state = WakeTrialService.currentStatus
+        start.isEnabled = ready && !installing && state != WakeTrialStatus.STARTING && state != WakeTrialStatus.LISTENING
     }
 
     private fun installModel() {
@@ -110,6 +130,7 @@ class WakeTrialActivity : Activity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         canceled.set(true)
         worker.shutdown()
         super.onDestroy()
