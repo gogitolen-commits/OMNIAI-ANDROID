@@ -460,6 +460,11 @@ class MainActivity : Activity() {
             render()
         }
         messages.takeLast(chatCount).forEach { appendBubble(it) }
+        if (messages.lastOrNull { it.data.optString("role") == "user" }?.let {
+                imageCreationRequest(it.data.optString("content"))
+            } != null) {
+            button("Ouvrir le Studio images · illustrations et retouches") { openImageStudio() }
+        }
         showVisualTurns()
         val feedback = chatFeedback?.takeIf { it.conversation == chat.id }
         val lastIsUser = messages.lastOrNull()?.data?.optString("role") == "user"
@@ -614,6 +619,8 @@ class MainActivity : Activity() {
                     .onFailure { notice("L’application Appareil photo est indisponible.") }
             }.apply { isEnabled = !sending }, dp(44), dp(46))
             addView(iconButton(Icon.FOLDER, "Analyser un document") { openDocumentAnalysis() }, dp(44), dp(46))
+            addView(iconButton(Icon.SPARK, "Ouvrir le Studio images") { openImageStudio() }
+                .apply { isEnabled = !sending }, dp(44), dp(46))
             addView(Space(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(iconButton(Icon.MIC, "Ouvrir le mode vocal", primary = true) {
                 startActivity(Intent(this@MainActivity, VoiceToolActivity::class.java).apply {
@@ -656,6 +663,10 @@ class MainActivity : Activity() {
             }
         })
         return footer
+    }
+
+    private fun openImageStudio() {
+        if (!sending) startActivity(Intent(this, ImageStudioActivity::class.java))
     }
 
     private fun clearVisual() {
@@ -787,6 +798,12 @@ class MainActivity : Activity() {
     private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>) {
         if (sending) return
         chatFeedback = null
+        imageCreationRequest(message)?.let { request ->
+            appendReply(chat, imageCreationReply(request))
+            render(bottom = true)
+            if (request == ImageCreationRequest.STUDIO || request == ImageCreationRequest.ILLUSTRATION) openImageStudio()
+            return
+        }
         val prefs = cloud.settings(chat.owner)
         Calculator.answer(message)?.let {
             appendReply(chat, it)
