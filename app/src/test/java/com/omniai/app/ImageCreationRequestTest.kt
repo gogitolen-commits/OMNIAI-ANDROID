@@ -10,7 +10,10 @@ class ImageCreationRequestTest {
         assertEquals(ImageCreationRequest.ILLUSTRATION, imageCreationRequest("Crée une illustration géométrique"))
         assertEquals(ImageCreationRequest.STUDIO, imageCreationRequest("Ouvre le studio images"))
         assertEquals(ImageCreationRequest.UNSPECIFIED, imageCreationRequest("Génère une image de chat"))
-        assertTrue(imageCreationReply(ImageCreationRequest.PHOTOREALISTIC).contains("n’est pas disponible"))
+        assertTrue(imageCreationReply(ImageCreationRequest.PHOTOREALISTIC).contains("sans fournisseur configuré"))
+        assertEquals("chat", photoPromptFromRequest("génère une photo d’un chat"))
+        assertEquals("montagne", photoPromptFromRequest("crée une image réaliste de montagne"))
+        assertEquals("chien", photoPromptFromRequest("fais une photo IA d’un chien"))
     }
     @Test fun questionsSearchAndAnalysisAreNotCreationRequests() {
         for (message in listOf("Comment générer une photo ?", "Recherche une photo de chat",
