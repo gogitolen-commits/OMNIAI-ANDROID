@@ -1,0 +1,32 @@
+name: Verify local wake model
+
+on:
+  pull_request:
+    branches: [ main, 'codex/omniai-1.6.1', 'codex/omniai-2.0', 'codex/omniai-2.1' ]
+    paths:
+      - 'scripts/verify_wake_model.py'
+      - 'app/src/main/java/com/omniai/app/WakeModel.kt'
+      - '.github/workflows/wake-model.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  model-smoke-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install synthetic speech tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+          python -m pip install vosk==0.3.45
+      - name: Verify actual model download and synthetic speech
+        run: python scripts/verify_wake_model.py
