@@ -7,6 +7,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
@@ -24,6 +30,15 @@ import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 
+internal enum class WakeTrialStatus(val label: String) {
+    STARTING("Chargement du modèle vocal…"),
+    LISTENING("Micro actif · dis OMNIAI, puis attends."),
+    DETECTED("Mot d’activation détecté · écoute arrêtée."),
+    EXPIRED("Durée maximale atteinte · écoute arrêtée."),
+    STOPPED("Écoute arrêtée."),
+    UNAVAILABLE("Écoute indisponible · vérifie le micro, les notifications et le modèle.")
+}
+
 /**
  * Experimental one-shot wake session. Explicit foreground start, five-minute limit,
  * visible notification with stop, unlocked interactive device only. No saved or sent audio.
@@ -31,30 +46,56 @@ import org.vosk.Recognizer
 class WakeTrialService : Service() {
     private val running = AtomicBoolean(false)
     private var worker: Thread? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val deadlineStop = Runnable { stopTrial(WakeTrialStatus.EXPIRED) }
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) stopTrial(WakeTrialStatus.STOPPED)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ContextCompat.registerReceiver(this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+    }
+
+    private fun stopTrial(status: WakeTrialStatus) {
+        running.set(false)
+        currentStatus = status
+        runCatching { recorder?.stop() }
+        stopSelf()
+    }
     @Volatile private var recorder: AudioRecord? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopTrial(WakeTrialStatus.STOPPED)
+            return START_NOT_STICKY
+        }
         if (intent?.action != START || !allowed() || !WakeModel.ready(this)) {
-            stopSelf()
+            stopTrial(WakeTrialStatus.UNAVAILABLE)
             return START_NOT_STICKY
         }
         if (!running.compareAndSet(false, true)) return START_NOT_STICKY
+        currentStatus = WakeTrialStatus.STARTING
         createChannel()
         if (!allowed()) {
-            running.set(false)
-            stopSelf()
+            stopTrial(WakeTrialStatus.UNAVAILABLE)
             return START_NOT_STICKY
         }
         try {
             ServiceCompat.startForeground(this, LISTEN_ID, listeningNotification(),
                 if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         } catch (_: RuntimeException) {
-            running.set(false)
-            stopSelf()
+            stopTrial(WakeTrialStatus.UNAVAILABLE)
             return START_NOT_STICKY
         }
+        main.postDelayed(deadlineStop, 5 * 60_000L)
         worker = Thread({ listenOnce() }, "omniai-local-wake").apply { start() }
         return START_NOT_STICKY
     }
@@ -83,7 +124,11 @@ class WakeTrialService : Service() {
                     recorder = audio
                     try {
                         check(audio.state == AudioRecord.STATE_INITIALIZED)
+                        check(running.get() && allowed())
                         audio.startRecording()
+                        check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                        check(running.get() && allowed())
+                        currentStatus = WakeTrialStatus.LISTENING
                         val buffer = ShortArray(1600)
                         try {
                             while (running.get() && allowed() && SystemClock.elapsedRealtime() < deadline) {
@@ -112,11 +157,15 @@ class WakeTrialService : Service() {
         } finally {
             val active = running.getAndSet(false)
             if (active && detected && allowed()) {
-                // Official assistant session is requested via a same-app-only receiver;
-                // a notification remains as the Android-approved fallback.
+                currentStatus = WakeTrialStatus.DETECTED
+                // The microphone has been released before requesting the assistant session.
                 notifyResult(true)
                 sendBroadcast(Intent(DETECTED).setPackage(packageName))
-            } else if (active && failed && allowed()) notifyResult(false)
+            } else if (active && failed && allowed()) {
+                currentStatus = WakeTrialStatus.UNAVAILABLE
+                notifyResult(false)
+            } else if (active) currentStatus = WakeTrialStatus.STOPPED
+            main.removeCallbacks(deadlineStop)
             stopSelf()
         }
     }
@@ -154,11 +203,20 @@ class WakeTrialService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        if (currentStatus == WakeTrialStatus.STARTING || currentStatus == WakeTrialStatus.LISTENING)
+            currentStatus = WakeTrialStatus.STOPPED
+        main.removeCallbacksAndMessages(null)
         runCatching { recorder?.stop() }
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenReceiver)
+            screenReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
     companion object {
+        @Volatile internal var currentStatus = WakeTrialStatus.STOPPED
+            private set
         internal const val START = "com.omniai.app.WAKE_TRIAL_START"
         internal const val STOP = "com.omniai.app.WAKE_TRIAL_STOP"
         internal const val DETECTED = "com.omniai.app.WAKE_TRIAL_DETECTED"
