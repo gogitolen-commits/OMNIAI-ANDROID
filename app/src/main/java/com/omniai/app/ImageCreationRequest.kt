@@ -22,9 +22,16 @@ internal fun imageCreationRequest(message: String): ImageCreationRequest? {
     return null
 }
 
+/** Preserve the explicit description for review; never generate or send it automatically. */
+internal fun photoPromptFromRequest(message: String): String {
+    val normalized = VoiceCommands.normalize(message)
+    val match = Regex("^(?:(?:peux tu|pourrais tu) )?(?:genere|generer|cree|creer|fais|faire|produis|produire)(?: moi)? (?:une? |des |la |le |les )?(?:photographie|photo|image photorealiste|image realiste|portrait realiste)(?: ia)?(?: (.*))?$").matchEntire(normalized)
+    return match?.groupValues?.get(1)?.replace(Regex("^(?:d un |d une |de |du |des )"), "")?.take(600).orEmpty()
+}
+
 internal fun imageCreationReply(request: ImageCreationRequest): String = when (request) {
     ImageCreationRequest.PHOTOREALISTIC ->
-        "La génération de photos réalistes n’est pas disponible dans cette version d’OMNIAI. Aucun moteur photoréaliste opérationnel n’est installé. Le Studio images crée uniquement des illustrations géométriques à partir de thèmes et permet des retouches simples."
+        "J’ouvre le mode Photo réaliste dans le Studio. Vérifie la disponibilité du moteur et confirme la génération ; elle n’est pas disponible sans fournisseur configuré."
     ImageCreationRequest.UNSPECIFIED ->
         "Le Studio images propose des illustrations géométriques par thèmes et des retouches simples. Il ne peut pas encore créer librement une image à partir de cette description."
     ImageCreationRequest.ILLUSTRATION, ImageCreationRequest.STUDIO ->
