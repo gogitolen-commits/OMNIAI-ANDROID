@@ -460,10 +460,12 @@ class MainActivity : Activity() {
             render()
         }
         messages.takeLast(chatCount).forEach { appendBubble(it) }
-        if (messages.lastOrNull { it.data.optString("role") == "user" }?.let {
-                imageCreationRequest(it.data.optString("content"))
-            } != null) {
-            button("Ouvrir le Studio images · illustrations et retouches") { openImageStudio() }
+        val creationMessage = messages.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content")
+        if (creationMessage != null && imageCreationRequest(creationMessage) != null) {
+            button("Ouvrir le Studio images") {
+                openImageStudio(if (imageCreationRequest(creationMessage) == ImageCreationRequest.PHOTOREALISTIC)
+                    photoPromptFromRequest(creationMessage) else null)
+            }
         }
         showVisualTurns()
         val feedback = chatFeedback?.takeIf { it.conversation == chat.id }
@@ -665,8 +667,10 @@ class MainActivity : Activity() {
         return footer
     }
 
-    private fun openImageStudio() {
-        if (!sending) startActivity(Intent(this, ImageStudioActivity::class.java))
+    private fun openImageStudio(photoPrompt: String? = null) {
+        if (!sending) startActivity(Intent(this, ImageStudioActivity::class.java).apply {
+            if (photoPrompt != null) putExtra("photo_prompt", photoPrompt)
+        })
     }
 
     private fun clearVisual() {
@@ -801,7 +805,11 @@ class MainActivity : Activity() {
         imageCreationRequest(message)?.let { request ->
             appendReply(chat, imageCreationReply(request))
             render(bottom = true)
-            if (request == ImageCreationRequest.STUDIO || request == ImageCreationRequest.ILLUSTRATION) openImageStudio()
+            when (request) {
+                ImageCreationRequest.PHOTOREALISTIC -> openImageStudio(photoPromptFromRequest(message))
+                ImageCreationRequest.STUDIO, ImageCreationRequest.ILLUSTRATION -> openImageStudio()
+                ImageCreationRequest.UNSPECIFIED -> Unit
+            }
             return
         }
         val prefs = cloud.settings(chat.owner)
