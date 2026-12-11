@@ -47,7 +47,7 @@ jobs:
           node-version: "24"
 
       - name: Tester la fonction Supabase
-        run: node --test supabase/functions/omniai-assistant/assistant.test.mjs
+        run: node --test supabase/functions/omniai-assistant/assistant.test.mjs supabase/functions/generate-photo/photo.test.mjs
 
       - name: Tester et compiler OMNIAI
         run: gradle --no-daemon -PomniaiArm64Only=true testDebugUnitTest lintDebug assembleDebug assembleRelease
