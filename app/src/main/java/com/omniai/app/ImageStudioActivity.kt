@@ -90,7 +90,7 @@ internal fun parseArtScene(raw: String): ArtScene {
 }
 
 internal enum class StudioEngine(val label: String) {
-    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA"), DIFFUSION("Diffusion locale · expérimentale")
+    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA"), DIFFUSION("Diffusion locale · expérimentale"), PHOTO("Photo réaliste · en ligne")
 }
 
 internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): ArtScene {
@@ -176,6 +176,13 @@ class ImageStudioActivity : Activity() {
     private lateinit var themeChoice: Spinner
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
+    private lateinit var photoPrompt: android.widget.EditText
+    private lateinit var photoNegative: android.widget.EditText
+    private lateinit var photoInfo: TextView
+    private lateinit var photoCheck: Button
+    private val cloud get() = (application as OmniaiApplication).cloud
+    private var photoAvailable = false
+    private var photoStatusOperation: AssistantOperation? = null
     private var active = false
     private var segmenting = false
     private var currentId: String? = null
@@ -211,9 +218,21 @@ class ImageStudioActivity : Activity() {
         }
         label("OMNIAI · Studio images", 25f)
         label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
-        button("Retour à l’assistant vocal") { finish() }
+        button("Retour à OMNIAI") { finish() }
         engineChoice = spinner("Moteur", engines.map { it.label })
-        themeChoice = spinner("Thème", ArtTheme.values().map { it.label })
+        photoInfo = label("Photo : moteur distant à vérifier. Décris un animal, un paysage ou un objet (ex. chat noir, montagne, fleurs).")
+        fun photoField(hintText: String, max: Int) = android.widget.EditText(this).apply {
+            hint = hintText
+            setTextColor(Color.rgb(234, 229, 255))
+            setHintTextColor(Color.rgb(180, 170, 210))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            minLines = 2
+        }.also { column.addView(it, -1, -2) }
+        photoPrompt = photoField("Description de la photo", 600)
+        photoNegative = photoField("À éviter (flou, texte, filigrane)", 100)
+        photoCheck = button("Vérifier la disponibilité du moteur photo") { checkPhotoAvailability() }
+        themeChoice = spinner("Thème · illustrations", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
         generate = button("Générer une illustration IA") { createArt() }
@@ -241,25 +260,151 @@ class ImageStudioActivity : Activity() {
                 }.show()
         }.apply { isEnabled = false }
         setContentView(ScrollView(this).apply { addView(column); isFillViewport = true })
+        val incoming = intent.getStringExtra("photo_prompt")
+        if (incoming != null) {
+            photoPrompt.setText(incoming.take(600))
+            engineChoice.setSelection(engines.indexOf(StudioEngine.PHOTO))
+        }
+        engineChoice.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateEngineControls()
+                if (active && photoMode() && operation == null) checkPhotoAvailability()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        updateEngineControls()
     }
 
-    override fun onResume() { super.onResume(); active = true }
+    override fun onResume() {
+        super.onResume()
+        active = true
+        if (photoMode()) checkPhotoAvailability()
+    }
     override fun onPause() {
         active = false
+        photoStatusOperation?.cancel()
+        photoStatusOperation = null
+        photoAvailable = false
         if (operation != null || segmenting) stopGeneration("Traitement interrompu.")
         super.onPause()
     }
     override fun onDestroy() {
         operation?.cancel()
+        photoStatusOperation?.cancel()
         generation++
         preview.setImageDrawable(null)
         image = null
         super.onDestroy()
     }
 
+    private fun photoMode(): Boolean =
+        engines.getOrNull(engineChoice.selectedItemPosition) == StudioEngine.PHOTO
+
+    private fun updateEngineControls() {
+        val photo = photoMode()
+        listOf(photoPrompt, photoNegative, photoInfo, photoCheck).forEach {
+            it.visibility = if (photo) View.VISIBLE else View.GONE
+        }
+        themeChoice.isEnabled = !photo
+        paletteChoice.isEnabled = !photo
+        generate.text = if (photo) "Générer une photo IA" else "Générer une illustration IA"
+        if (!photo) {
+            photoStatusOperation?.cancel()
+            photoStatusOperation = null
+            photoAvailable = false
+        }
+    }
+
+    private fun checkPhotoAvailability() {
+        if (!active || !photoMode() || operation != null || photoStatusOperation != null) return
+        photoAvailable = false
+        val account = cloud.owner
+        if (account == GUEST) {
+            photoInfo.text = "Connecte-toi à ton compte OMNIAI pour vérifier le moteur photo."
+            return
+        }
+        photoInfo.text = "Vérification du moteur photo…"
+        val task = AssistantOperation()
+        photoStatusOperation = task
+        cloud.requestPhoto(account, org.json.JSONObject().put("action", "status"), task) { result ->
+            if (photoStatusOperation !== task || task.canceled) return@requestPhoto
+            photoStatusOperation = null
+            if (!active || !photoMode() || cloud.owner != account) return@requestPhoto
+            val answer = result.getOrNull()
+            photoAvailable = answer?.available == true && answer.success
+            photoInfo.text = if (photoAvailable)
+                "Moteur photo disponible · sujets simples : animaux, paysages, objets. Exemple : chat noir dans un jardin."
+                else PhotoGenerationClient.errorMessage(answer?.error ?: "photo_generation_not_configured")
+        }
+    }
+
+    private fun createPhoto(variation: Boolean) {
+        if (!photoAvailable) {
+            status.text = "Moteur photo non disponible. Vérifie sa configuration avant de générer."
+            checkPhotoAvailability()
+            return
+        }
+        val prompt = photoPrompt.text.toString().trim()
+        val negative = photoNegative.text.toString().trim()
+        val format = when (formatChoice.selectedItemPosition) {
+            1 -> "landscape"
+            2 -> "portrait"
+            else -> "square"
+        }
+        val payload = runCatching {
+            PhotoGenerationRequest(prompt, negative, format,
+                seed = if (variation) java.util.Random().nextInt(Int.MAX_VALUE) else null).encode()
+        }.getOrElse {
+            status.text = "Saisis une description valide."
+            return
+        }
+        val account = cloud.owner
+        AlertDialog.Builder(this).setTitle("Générer une photo en ligne ?")
+            .setMessage("Seuls la description, les options et la session OMNIAI sont envoyés à Supabase. Le serveur transmet une description autorisée au moteur photo distant. N’indique aucune donnée personnelle. Aucun envoi automatique.")
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Générer") { _, _ ->
+                if (!active || !photoMode() || operation != null || cloud.owner != account ||
+                    account == GUEST || isDeviceLocked(this) || !photoAvailable) return@setPositiveButton
+                val token = ++generation
+                val task = AssistantOperation()
+                operation = task
+                generate.isEnabled = false
+                engineChoice.isEnabled = false
+                cancel.isEnabled = true
+                save.isEnabled = false
+                status.text = "Génération photo en cours…"
+                cloud.requestPhoto(account, payload, task) { result ->
+                    if (!active || token != generation || operation !== task || task.canceled) return@requestPhoto
+                    operation = null
+                    generate.isEnabled = true
+                    engineChoice.isEnabled = true
+                    cancel.isEnabled = false
+                    if (cloud.owner != account) {
+                        status.text = "Compte modifié. Résultat ignoré."
+                    } else {
+                        val response = result.getOrNull()
+                        if (response?.success == true && response.available) {
+                            runCatching { response.images.single().bitmap() }.onSuccess {
+                                showImage(it, "Photo IA · SDXL")
+                                status.text = "Photo IA reçue. Vérifie le résultat, puis exporte ou partage l’image."
+                            }.onFailure { status.text = "Image reçue mais invalide." }
+                        } else {
+                            status.text = PhotoGenerationClient.errorMessage(response?.error)
+                            if (response?.available == false) photoAvailable = false
+                        }
+                    }
+                    save.isEnabled = image != null
+                }
+            }.show()
+    }
+
     private fun createArt(variation: Boolean = false) {
         if (!active || operation != null || segmenting || isDeviceLocked(this)) return
         val engine = engines[engineChoice.selectedItemPosition]
+        if (engine == StudioEngine.PHOTO) {
+            createPhoto(variation)
+            return
+        }
         val theme = ArtTheme.values()[themeChoice.selectedItemPosition]
         val palette = ArtPalette.values()[paletteChoice.selectedItemPosition]
         val size = when (formatChoice.selectedItemPosition) {
@@ -334,6 +479,7 @@ class ImageStudioActivity : Activity() {
         operation = null
         status.text = message
         generate.isEnabled = true
+        engineChoice.isEnabled = true
         cancel.isEnabled = false
         save.isEnabled = image != null
     }
