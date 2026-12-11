@@ -1,7 +1,6 @@
 package com.omniai.app
 
 import android.app.Activity
-import android.app.role.RoleManager
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -149,7 +148,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (page == "access" && cloud.ready) render()
+        if (cloud.ready && (page == "access" || tab == "android")) render()
     }
 
     override fun onStop() {
@@ -1364,26 +1363,26 @@ class MainActivity : Activity() {
         panel.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun hasAssistantRole(): Boolean =
-        if (Build.VERSION.SDK_INT >= 29) getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
-        else android.service.voice.VoiceInteractionService.isActiveService(this,
+    private fun hasAssistantRole(): Boolean = runCatching {
+        android.service.voice.VoiceInteractionService.isActiveService(this,
             android.content.ComponentName(this, OmniaiVoiceService::class.java))
+    }.getOrDefault(false)
 
     private fun requestAssistantRole() {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val manager = getSystemService(RoleManager::class.java)
-            if (manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !manager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                try {
-                    startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), ASSISTANT_ROLE_REQUEST)
-                    return
-                } catch (_: ActivityNotFoundException) { }
+        // AOSP declares the ASSISTANT role requestable=false. Selection belongs to system Settings.
+        // Some OEMs implement only the broader settings screen.
+        val destinations = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS,
+            Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
+        for (destination in destinations) {
+            val opened = runCatching { startActivity(Intent(destination)) }.isSuccess
+            if (opened) {
+                notice("Choisis OMNIAI dans Application d’assistance numérique ou Applications par défaut.")
+                return
             }
         }
-        val assistants = if (Build.VERSION.SDK_INT >= 24) Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
-            else Settings.ACTION_VOICE_INPUT_SETTINGS
-        runCatching { startActivity(Intent(assistants)) }.recoverCatching {
-            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-        }.onFailure { notice("Ouvre les paramètres Android, puis Applications par défaut.") }
+        dialog("Assistant Android",
+            "Ouvre les paramètres de ton téléphone, puis Applications > Applications par défaut > Assistant numérique. " +
+                "Choisis OMNIAI s’il est proposé. Si Android ne le propose pas, cette sélection est indisponible sur ton appareil.")
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -1428,10 +1427,6 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, result: Intent?) {
         super.onActivityResult(requestCode, resultCode, result)
-        if (requestCode == ASSISTANT_ROLE_REQUEST) {
-            render()
-            if (resultCode == RESULT_OK) notice("Assistant Android configuré.")
-        }
         if (requestCode == CHAT_CAMERA) {
             val file = photoOutput
             photoOutput = null
@@ -1603,7 +1598,6 @@ class MainActivity : Activity() {
         const val CHAT_IMAGE = 45
         const val CHAT_CAMERA = 46
         const val VOICE_REQUEST = 20
-        const val ASSISTANT_ROLE_REQUEST = 22
     }
 }
 
