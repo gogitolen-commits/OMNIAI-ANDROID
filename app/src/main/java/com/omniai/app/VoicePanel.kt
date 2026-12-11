@@ -609,10 +609,12 @@ internal class VoicePanel(
             speak("Partage d’écran arrêté.")
             return
         }
-        if (openImageStudio != null && (normalized in setOf("ouvre le studio images", "studio images", "genere une image", "cree une image", "creer une image") ||
-                normalized.startsWith("cree une illustration") || normalized.startsWith("genere une illustration"))) {
-            pauseForMedia()
-            openImageStudio.invoke()
+        imageCreationRequest(phrase)?.let { request ->
+            if (openImageStudio != null &&
+                (request == ImageCreationRequest.STUDIO || request == ImageCreationRequest.ILLUSTRATION)) {
+                pauseForMedia()
+                openImageStudio.invoke()
+            } else speak(imageCreationReply(request))
             return
         }
         val publicTopic = publicSearchTopic(phrase)
