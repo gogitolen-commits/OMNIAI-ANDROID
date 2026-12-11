@@ -122,8 +122,10 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }, liveCapture = {
             openFromSession(Intent(sessionContext, LiveVisionConsentActivity::class.java))
             hide()
-        }, openImageStudio = {
-            openFromSession(Intent(sessionContext, ImageStudioActivity::class.java))
+        }, openImageStudio = { prompt ->
+            openFromSession(Intent(sessionContext, ImageStudioActivity::class.java).apply {
+                if (prompt != null) putExtra("photo_prompt", prompt)
+            })
             hide()
         }).also { panel = it }
     }
@@ -469,8 +471,10 @@ class VoiceToolActivity : Activity() {
                     .putExtra("return_to_voice", true))
             }, liveCapture = {
                 startActivity(Intent(this, LiveVisionConsentActivity::class.java))
-            }, openImageStudio = {
-                startActivity(Intent(this, ImageStudioActivity::class.java))
+            }, openImageStudio = { prompt ->
+                startActivity(Intent(this, ImageStudioActivity::class.java).apply {
+                    if (prompt != null) putExtra("photo_prompt", prompt)
+                })
             })
         setContentView(panel)
         panel.post {
