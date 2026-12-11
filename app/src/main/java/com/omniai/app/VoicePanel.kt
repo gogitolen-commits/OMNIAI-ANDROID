@@ -42,7 +42,7 @@ internal class VoicePanel(
     private val voiceHome: Boolean = false,
     private val openSettings: (() -> Unit)? = null,
     private val liveCapture: (() -> Unit)? = null,
-    private val openImageStudio: (() -> Unit)? = null
+    private val openImageStudio: ((String?) -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
@@ -157,7 +157,7 @@ internal class VoicePanel(
             openImageStudio?.let { studio ->
                 addView(button("Studio images IA", Palette.elevated, Palette.text) {
                     pauseForMedia()
-                    studio()
+                    studio(null)
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
             addView(orb, dp(if (immersive) 230 else 145), dp(if (immersive) 230 else 145))
@@ -610,10 +610,10 @@ internal class VoicePanel(
             return
         }
         imageCreationRequest(phrase)?.let { request ->
-            if (openImageStudio != null &&
-                (request == ImageCreationRequest.STUDIO || request == ImageCreationRequest.ILLUSTRATION)) {
+            if (openImageStudio != null && request != ImageCreationRequest.UNSPECIFIED) {
                 pauseForMedia()
-                openImageStudio.invoke()
+                openImageStudio.invoke(if (request == ImageCreationRequest.PHOTOREALISTIC)
+                    photoPromptFromRequest(phrase) else null)
             } else speak(imageCreationReply(request))
             return
         }
