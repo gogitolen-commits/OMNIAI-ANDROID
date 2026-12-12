@@ -28,12 +28,18 @@ internal object TaskPlan {
                 if (!Regex("^(?:≈ )?-?[0-9]+(?:,[0-9]+)?$").matches(answer)) return null
                 return@mapIndexed TaskStep.Calculate(part, answer)
             }
+            // Map commands are more specific than a generic "cherche" request.
+            val parsedAction = VoiceCommands.parse(part)?.singleOrNull()
+            if (parsedAction is VoiceCommand.MapSearch) {
+                if (index != parts.lastIndex || !publicSearchAllowed(parsedAction.place)) return null
+                return@mapIndexed TaskStep.Android(parsedAction)
+            }
             val topic = publicSearchTopic(part)
             if (topic != null) {
                 if (part.length > 180 || !publicSearchAllowed(topic)) return null
                 return@mapIndexed TaskStep.Research(topic)
             }
-            val action = VoiceCommands.parse(part)?.singleOrNull() ?: return null
+            val action = parsedAction ?: return null
             // Launching another app leaves the foreground: it must be terminal. A draft always needs human review.
             when (action) {
                 is VoiceCommand.Pause -> TaskStep.Pause(action.seconds)
