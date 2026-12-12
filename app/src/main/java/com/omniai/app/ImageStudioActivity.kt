@@ -180,6 +180,9 @@ class ImageStudioActivity : Activity() {
     private lateinit var photoNegative: android.widget.EditText
     private lateinit var photoInfo: TextView
     private lateinit var photoCheck: Button
+    private lateinit var photoExamples: Button
+    private lateinit var photoExclusions: Button
+    private lateinit var localFallback: Button
     private val cloud get() = (application as OmniaiApplication).cloud
     private var photoAvailable = false
     private var photoStatusOperation: AssistantOperation? = null
@@ -231,7 +234,25 @@ class ImageStudioActivity : Activity() {
         }.also { column.addView(it, -1, -2) }
         photoPrompt = photoField("Description de la photo", 600)
         photoNegative = photoField("À éviter (flou, texte, filigrane)", 100)
+        photoExamples = button("Composer une description guidée") { choosePhotoExample() }
+        photoExclusions = button("Choisir les éléments à éviter") {
+            if (operation == null && !segmenting && !isDeviceLocked(this)) {
+                val options = arrayOf("Aucun", "flou", "texte", "filigrane", "flou et texte")
+                AlertDialog.Builder(this).setTitle("Éléments à éviter")
+                    .setItems(options) { _, index -> photoNegative.setText(if (index == 0) "" else options[index]) }
+                    .setNegativeButton("Annuler", null).show()
+            }
+        }
         photoCheck = button("Vérifier la disponibilité du moteur photo") { checkPhotoAvailability() }
+        localFallback = button("Utiliser les illustrations locales à la place") {
+            if (operation == null && !segmenting) {
+                val index = engines.indexOfFirst { it != StudioEngine.PHOTO && it != StudioEngine.DIFFUSION }
+                if (index >= 0) {
+                    engineChoice.setSelection(index)
+                    status.text = "Mode illustration sélectionné. Il ne produit pas de photo réaliste."
+                }
+            }
+        }
         themeChoice = spinner("Thème · illustrations", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
@@ -300,11 +321,33 @@ class ImageStudioActivity : Activity() {
     private fun photoMode(): Boolean =
         engines.getOrNull(engineChoice.selectedItemPosition) == StudioEngine.PHOTO
 
+    private fun choosePhotoExample() {
+        if (!active || !photoMode() || operation != null || segmenting || isDeviceLocked(this)) return
+        val subjects = arrayOf("chat", "chat noir", "chaton", "chien", "oiseau", "papillon",
+            "montagne", "plage", "forêt", "cascade", "lac", "fleurs", "maison", "voiture",
+            "vase", "pomme", "planète", "galaxie")
+        val settings = arrayOf("Sans décor supplémentaire", "dans un jardin", "dans une forêt",
+            "sur la plage", "sur un canapé", "au coucher du soleil", "sur fond blanc", "sous la neige")
+        AlertDialog.Builder(this).setTitle("Sujet de la photo").setItems(subjects) { _, subject ->
+            if (active && photoMode() && operation == null && !isDeviceLocked(this)) {
+                AlertDialog.Builder(this).setTitle("Décor (facultatif)").setItems(settings) { _, setting ->
+                    if (active && photoMode() && operation == null && !isDeviceLocked(this))
+                        photoPrompt.setText(subjects[subject] + if (setting == 0) "" else " " + settings[setting])
+                }.setNegativeButton("Annuler", null).show()
+            }
+        }.setNegativeButton("Annuler", null).show()
+    }
+
     private fun updateEngineControls() {
         val photo = photoMode()
-        listOf(photoPrompt, photoNegative, photoInfo, photoCheck).forEach {
+        listOf(photoPrompt, photoNegative, photoInfo, photoCheck, photoExamples, photoExclusions, localFallback).forEach {
             it.visibility = if (photo) View.VISIBLE else View.GONE
         }
+        val formatLabels = if (photo) listOf("Carré · 768 × 768", "Paysage · 768 × 576", "Portrait · 576 × 768")
+            else listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024")
+        val selectedFormat = formatChoice.selectedItemPosition.coerceIn(0, 2)
+        formatChoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, formatLabels)
+        formatChoice.setSelection(selectedFormat)
         themeChoice.isEnabled = !photo
         paletteChoice.isEnabled = !photo
         generate.text = if (photo) "Générer une photo IA" else "Générer une illustration IA"
