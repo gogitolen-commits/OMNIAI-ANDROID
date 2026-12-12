@@ -24,7 +24,12 @@ class DailyRoutineReminder : BroadcastReceiver() {
             return
         }
         val id = intent.data?.lastPathSegment ?: return
-        if (!enabled(context, id) || !ReminderNotificationJob.canNotify(context)) return
+        val stored = preferences(context).getString(id, null) ?: return
+        val owner = stored.substringBefore('|')
+        val cloud = (context.applicationContext as OmniaiApplication).cloud
+        if (!cloud.ready || owner != cloud.owner || !ReminderNotificationJob.canNotify(context)) return
+        val row = cloud.data.get(owner, CloudTable.AUTOMATIONS, id) ?: return
+        if (!row.data.optBoolean("enabled") || row.data.optJSONObject("schedule")?.optString("time") != stored.substringAfter('|')) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Routines quotidiennes", NotificationManager.IMPORTANCE_DEFAULT))
@@ -57,6 +62,7 @@ class DailyRoutineReminder : BroadcastReceiver() {
                     ?.let { alarm.cancel(it); it.cancel() }
                 return true
             }
+            if (!Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(time)) return false
             val (hour, minute) = time.split(':', limit = 2).map(String::toInt)
             val first = Calendar.getInstance().apply {
                 val now = timeInMillis
@@ -67,9 +73,15 @@ class DailyRoutineReminder : BroadcastReceiver() {
                 if (timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
             }
             val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            preferences(context).edit().putString(id, "$owner|$time").apply()
-            alarm.setInexactRepeating(AlarmManager.RTC_WAKEUP, first.timeInMillis, AlarmManager.INTERVAL_DAY, pending)
-            return true
+            return runCatching {
+                alarm.setInexactRepeating(AlarmManager.RTC_WAKEUP, first.timeInMillis, AlarmManager.INTERVAL_DAY, pending)
+                preferences(context).edit().putString(id, "$owner|$time").apply()
+                true
+            }.getOrElse {
+                preferences(context).edit().remove(id).apply()
+                runCatching { alarm.cancel(pending); pending.cancel() }
+                false
+            }
         }
 
         internal fun cancelFor(context: Context, owner: String) {

@@ -58,6 +58,7 @@ internal object TaskPlan {
         is TaskStep.Research -> "Rechercher sur Internet : " + step.topic
         is TaskStep.Pause -> "Attendre ${step.seconds} secondes"
         is TaskStep.Android -> when (val command = step.command) {
+            is VoiceCommand.Pause -> "Attendre ${command.seconds} secondes"
             is VoiceCommand.MapSearch -> "Ouvrir la carte : " + command.place
             is VoiceCommand.Reminder -> "Enregistrer un rappel : " + command.title +
                 (command.delayMinutes?.let { " dans $it minutes" } ?: " à ${command.time.hour} h ${command.time.minute.toString().padStart(2, '0')}" + if (command.time.tomorrow) " demain" else "")
