@@ -469,6 +469,10 @@ class VoiceToolActivity : Activity() {
                 startActivity(Intent(this, MainActivity::class.java)
                     .putExtra("voice_preferences", true)
                     .putExtra("return_to_voice", true))
+            }, openTextChat = {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .putExtra("open_text_chat", true)
+                    .putExtra("return_to_voice", true))
             }, liveCapture = {
                 startActivity(Intent(this, LiveVisionConsentActivity::class.java))
             }, openImageStudio = { prompt ->

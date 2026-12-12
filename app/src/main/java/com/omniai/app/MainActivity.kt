@@ -113,12 +113,13 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val settingsRequested = intent.getBooleanExtra("voice_settings", false) ||
             intent.getBooleanExtra("voice_preferences", false) ||
-            intent.getBooleanExtra("open_routines", false)
+            intent.getBooleanExtra("open_routines", false) ||
+            intent.getBooleanExtra("open_text_chat", false)
         if (savedInstanceState == null && !settingsRequested) {
             openVoiceHome()
             return
         }
-        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("android", "account") } ?: "account"
+        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("assistant", "android", "account") } ?: "account"
         page = savedInstanceState?.getString("page").orEmpty()
         photoOutput = savedInstanceState?.getString("camera_file")?.let({ java.io.File(it) })
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
@@ -134,6 +135,10 @@ class MainActivity : Activity() {
         if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("open_routines", false)) {
             tab = "account"
             page = "routines"
+        }
+        if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("open_text_chat", false)) {
+            tab = "assistant"
+            page = ""
         }
         conversation = savedInstanceState?.getString("conversation")
         draft = savedInstanceState?.getString("draft").orEmpty()
@@ -305,6 +310,14 @@ class MainActivity : Activity() {
             }
             addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
+    }
+
+    private fun openTextChat() {
+        if (firstRun) return
+        tab = "assistant"
+        page = ""
+        allChats = false
+        render()
     }
 
     private fun openVoiceHome() {
@@ -1124,6 +1137,7 @@ class MainActivity : Activity() {
         label("Compte", large = true)
         rowButton("Autorisations OMNIAI", Icon.SETTINGS) { showPage("access") }
         rowButton("IA locale", Icon.SPARK) { openLocalAi() }
+        if (!firstRun) rowButton("Chat texte et conversations", Icon.CHAT) { openTextChat() }
         val current = cloud.email
         if (current == null) authForm() else {
             label(current, selectable = true)
@@ -1332,7 +1346,7 @@ class MainActivity : Activity() {
     private fun finishAccessGuide() {
         localConfig.edit().putBoolean("access_guide_seen", true).apply()
         firstRun = false
-        switchTab("assistant")
+        if (intent.getBooleanExtra("open_text_chat", false)) openTextChat() else switchTab("assistant")
     }
 
     private fun accessWelcome() {

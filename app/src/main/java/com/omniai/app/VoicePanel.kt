@@ -42,7 +42,8 @@ internal class VoicePanel(
     private val voiceHome: Boolean = false,
     private val openSettings: (() -> Unit)? = null,
     private val liveCapture: (() -> Unit)? = null,
-    private val openImageStudio: ((String?) -> Unit)? = null
+    private val openImageStudio: ((String?) -> Unit)? = null,
+    private val openTextChat: (() -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
@@ -152,6 +153,12 @@ internal class VoicePanel(
                 addView(button("Réglages et modèles IA", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     settings()
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
+            openTextChat?.let { chat ->
+                addView(button("Chat texte et conversations", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    chat()
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
             openImageStudio?.let { studio ->

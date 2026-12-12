@@ -13,4 +13,7 @@ Lot de développement : deux profils Qwen existants, calcul local, recherche exp
 ## Réponse progressive et annulation
 Le chat texte local affiche la réponse progressivement en mémoire, sans enregistrer de fragment incomplet. Le bouton Arrêter, le changement de conversation ou de compte et la fermeture définitive interrompent la requête. Tester une rotation pendant la génération, l'annulation puis un nouvel envoi, et vérifier l'absence de fragments dans l'historique ou la synchronisation.
 
+## Accès au chat texte
+L’accueil vocal reste l’écran principal. Le bouton Chat texte et conversations ouvre explicitement le chat historique sans lancer le micro ; l’accès est aussi disponible depuis Compte. Après le guide des autorisations et après une rotation Android, le chat reste accessible. Tester le retour à l’accueil vocal, l’ouverture sans permission du micro, une conversation hors ligne, l’annulation et le secours serveur.
+
 Contrôle du serveur le 12 décembre : omniai-assistant version 2 est ACTIVE. Cela confirme le déploiement, pas la présence d'un modèle distant configuré ni une réponse réelle du fournisseur. Aucun changement de production effectué.
