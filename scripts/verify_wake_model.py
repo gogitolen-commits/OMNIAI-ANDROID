@@ -65,39 +65,73 @@ def fetch_model(folder):
     return model
 
 
+def decode(model, pcm, grammar=None):
+    from vosk import KaldiRecognizer
+    recognizer = (KaldiRecognizer(model, 16000) if grammar is None else
+                  KaldiRecognizer(model, 16000, json.dumps(grammar, ensure_ascii=False)))
+    finals = []
+    with wave.open(str(pcm), "rb") as audio:
+        while data := audio.readframes(1600):
+            if recognizer.AcceptWaveform(data):
+                finals.append(json.loads(recognizer.Result()).get("text", ""))
+    # Match Android: do not flush partial speech with FinalResult().
+    return finals
+
+
 def main():
-    from vosk import Model, KaldiRecognizer, SetLogLevel
+    from vosk import Model, SetLogLevel
     SetLogLevel(-1)
     with tempfile.TemporaryDirectory() as tmp:
         folder = pathlib.Path(tmp)
         model = Model(str(fetch_model(folder)))
-        cases = [
-            (True, "Omni A I"), (True, "Hé Omni A I"),
-            (False, "Bonjour"), (False, "Ouvre Chrome"),
-            (False, "Je parle de Omni A I"), (False, "Hé Omni A I ouvre Chrome"),
-        ]
+        # Read-only experiment: no candidate changes Android activation behavior.
+        # Check the actual vocabulary; Vosk silently drops unknown grammar words.
+        proposals = ["omniai", "omni ai", "omni a i", "omni aï", "omni ail",
+                     "homme ni a i", "homme ni aï", "homme ni ail"]
+        vocab = {word: model.vosk_model_find_word(word)
+                 for word in sorted({w for p in proposals for w in p.split()} |
+                                    {"hé", "hey", "[unk]"})}
+        print("Candidate vocabulary:", json.dumps(vocab, ensure_ascii=False))
+        aliases = [p for p in proposals if all(vocab[w] > 0 for w in p.split())]
+        candidates = aliases + [prefix + " " + p for prefix in ("hé", "hey")
+                               if vocab[prefix] > 0 for p in aliases]
+        grammar = candidates + ["[unk]"] if candidates and vocab["[unk]"] > 0 else None
+        candidate_wake = {normalize(p) for p in candidates}
+        print("Experimental grammar (not in Android):", json.dumps(grammar, ensure_ascii=False))
+        positives = ["Omni A I", "Hé Omni A I", "Omni aï", "Hé Omni aï"]
+        negatives = ["Bonjour", "Ouvre Chrome", "Je parle de Omni A I",
+                     "Hé Omni A I ouvre Chrome", "Comme les et", "Comme et",
+                     "Un homme nie", "On y est", "Oh mais aïe",
+                     "Salut comment ça va", "Allume la lumière", "Merci beaucoup",
+                     "Je ne sais pas", "Omni"]
+        cases = [(True, p) for p in positives] + [(False, p) for p in negatives]
         results = []
-        for index, (expected, phrase) in enumerate(cases):
-            source, pcm = folder / f"{index}-source.wav", folder / f"{index}.wav"
-            subprocess.run(["espeak-ng", "-v", "fr", "-s", "145", "-w", str(source), phrase], check=True)
-            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
-                            "-af", "apad=pad_dur=2", "-ar", "16000", "-ac", "1",
-                            "-c:a", "pcm_s16le", str(pcm)], check=True)
-            recognizer = KaldiRecognizer(model, 16000)
-            finals = []
-            with wave.open(str(pcm), "rb") as audio:
-                while data := audio.readframes(1600):
-                    if recognizer.AcceptWaveform(data):
-                        finals.append(json.loads(recognizer.Result()).get("text", ""))
-            # Do not include FinalResult(): Android triggers only at accepted endpoints.
-            triggered = any(normalize(t) in WAKE for t in finals)
-            results.append({"phrase": phrase, "expected": expected, "detected": triggered,
-                            "final_transcripts": finals})
+        for speed in (115, 145, 175):
+            for index, (expected, phrase) in enumerate(cases):
+                source, pcm = folder / "source.wav", folder / "pcm.wav"
+                subprocess.run(["espeak-ng", "-v", "fr", "-s", str(speed), "-w", str(source), phrase], check=True)
+                subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
+                                "-af", "apad=pad_dur=2", "-ar", "16000", "-ac", "1",
+                                "-c:a", "pcm_s16le", str(pcm)], check=True)
+                baseline = decode(model, pcm)
+                candidate = decode(model, pcm, grammar) if grammar else []
+                results.append({"phrase": phrase, "speed": speed, "expected": expected,
+                                "detected": any(normalize(t) in WAKE for t in baseline),
+                                "candidate_detected": any(normalize(t) in candidate_wake for t in candidate),
+                                "final_transcripts": baseline, "candidate_transcripts": candidate})
         print(json.dumps(results, ensure_ascii=False, indent=2))
-        print("Synthetic positive detections:", sum(r["detected"] for r in results if r["expected"]), "/ 2")
-        print("Synthetic false activations:", sum(r["detected"] for r in results if not r["expected"]), "/ 4")
+        for label, field in (("Android baseline", "detected"), ("Experimental grammar", "candidate_detected")):
+            if field == "candidate_detected" and grammar is None:
+                print(label, "unavailable: no valid vocabulary or unknown token")
+                continue
+            pos = [r for r in results if r["expected"]]
+            neg = [r for r in results if not r["expected"]]
+            print(label, "positive detections:", sum(r[field] for r in pos), "/", len(pos))
+            print(label, "false activations:", sum(r[field] for r in neg), "/", len(neg))
+        # Only the shipped Android behavior controls the CI result. A candidate
+        # passing this synthetic corpus is not a validated runtime wake word.
         if any(r["detected"] != r["expected"] for r in results):
-            raise SystemExit("Synthetic wake smoke test did not meet all expectations; do not declare wake validated")
+            raise SystemExit("Android baseline failed synthetic wake test; candidate results are diagnostic only")
 
 
 if __name__ == "__main__":
