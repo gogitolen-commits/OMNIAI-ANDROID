@@ -53,6 +53,9 @@ internal class VoicePanel(
     private var proposedTasks: List<TaskStep>? = null
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
+    private val voicePrefs = context.getSharedPreferences("omniai_local_voice", Context.MODE_PRIVATE)
+    private var speechRate = safeVoiceRate(voicePrefs.getFloat("rate", 1.0f))
+    private var spokenAnswer = ""
     private var speechReady = false
     private var speechUnavailable = false
     private var pendingSpeech: Pair<Int, String>? = null
@@ -175,6 +178,14 @@ internal class VoicePanel(
             }
             addView(title, -1, -2)
             addView(phase, -1, -2)
+            if (voiceHome) {
+                addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
+                addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    active = true
+                    status.text = "Réponse interrompue. Micro en pause ; touche Micro pour reprendre."
+                }, -1, dp(48))
+            }
             addView(indicator, -1, -2)
             addView(wakeBadge, -1, -2)
             addView(status, -1, -2)
@@ -344,6 +355,7 @@ internal class VoicePanel(
     fun pauseForMedia() {
         streamingReply = false
         speechId = ""
+        spokenAnswer = ""
         streamDisplay = null
         sentenceStream.clear()
         speechQueue.clear()
@@ -485,18 +497,17 @@ internal class VoicePanel(
             override fun onResults(results: Bundle?) {
                 if (!active || id != generation || currentRecognizer !== recognizer) return
                 val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val heard = if (wakeMode) alternatives.take(3).firstOrNull { wakeCommand(it) != null }
-                    else alternatives.firstOrNull()
+                val heard = alternatives.firstOrNull()
                 releaseRecognizer()
                 orb.listening(false)
                 if (wakeMode) {
-                    val request = wakeCommand(heard.orEmpty())
-                    if (request == null) retryWake(id)
+                    if (!isWakeTrialPhrase(heard.orEmpty())) retryWake(id)
                     else if (!isDeviceLocked(context) && isShown) {
                         resetWake()
                         handsFree = true
                         quietRetries = 0
-                        if (request.isBlank()) listen() else execute(request)
+                        status.text = "Mot d’activation détecté. Dis ta demande séparément."
+                        listen()
                     } else endWake("Écoute arrêtée.")
                 } else if (heard.isNullOrBlank()) {
                     phase.text = "EN PAUSE"
@@ -992,6 +1003,19 @@ internal class VoicePanel(
         old.destroy()
     }
 
+    private fun chooseSpeechRate() {
+        pauseForMedia()
+        active = true
+        val rates = floatArrayOf(0.85f, 1.0f, 1.15f)
+        android.app.AlertDialog.Builder(context).setTitle("Débit de la voix française locale")
+            .setSingleChoiceItems(arrayOf("Lent", "Normal", "Rapide"), rates.indexOf(speechRate)) { dialog, index ->
+                speechRate = safeVoiceRate(rates[index])
+                voicePrefs.edit().putFloat("rate", speechRate).apply()
+                status.text = "Débit enregistré. Touche Micro pour reprendre."
+                dialog.dismiss()
+            }.setNegativeButton("Annuler", null).show()
+    }
+
     private fun speak(text: String) {
         status.text = text
         phase.text = "RÉPONSE"
@@ -1049,9 +1073,10 @@ internal class VoicePanel(
             phase.text = "RÉPONSE ÉCRITE · VOIX FRANÇAISE LOCALE ABSENTE"
             return resumeListening(id)
         }
-        engine.setSpeechRate(1.0f)
+        engine.setSpeechRate(speechRate)
         speechId = "omniai-$id-${++speechSequence}"
-        speaking = engine.speak(frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength()),
+        spokenAnswer = frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength())
+        speaking = engine.speak(spokenAnswer,
             TextToSpeech.QUEUE_FLUSH, null, speechId) == TextToSpeech.SUCCESS
         if (!speaking) {
             speechId = ""
@@ -1100,7 +1125,7 @@ internal class VoicePanel(
             !isShown || !hasMicrophone(context) || isDeviceLocked(context)) return
         val mic = runCatching { privateVoiceRecognizer(context) }.getOrNull() ?: return
         stopRecognizer = mic
-        val answerSpoken = frenchSpeechText(status.text.toString())
+        val answerSpoken = spokenAnswer
         mic.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (stopRecognizer === mic && id == generation) phase.text = "RÉPONSE · MICRO LOCAL"
