@@ -16,8 +16,8 @@ internal fun recentLocalTurns(turns: List<LocalAiTurn>, messageLength: Int): Lis
     for ((index, turn) in turns.filter { it.role == "user" || it.role == "assistant" }
         .filter { it.content.isNotBlank() }.takeLast(8).asReversed().withIndex()) {
         if (remaining < 80) break
-        val limit = minOf(remaining, if (index < 2) 600 else 240)
-        val content = if (turn.content.length <= limit) turn.content else turn.content.take(limit - 3) + "…"
+        val limit = minOf(remaining - 40, if (index < 2) 600 else 240)
+        val content = if (turn.content.length <= limit) turn.content else turn.content.take(limit - 1) + "…"
         selected.add(LocalAiTurn(turn.role, content))
         remaining -= content.length + 40
     }
