@@ -9,3 +9,8 @@ Lot de développement : deux profils Qwen existants, calcul local, recherche exp
 - Vérifier que le bouton de secours serveur apparaît uniquement pour un compte ayant autorisé les réponses en ligne et qu'une confirmation est requise.
 - Le modèle serveur doit être configuré par un opérateur autorisé ; ne pas engager de dépenses ni transmettre de secrets. La CI ne valide pas les poids ni les performances physiques.
 - Priorités vocal, Vision Live, Studio et site : non modifiées par ce lot.
+
+## Réponse progressive et annulation
+Le chat texte local affiche la réponse progressivement en mémoire, sans enregistrer de fragment incomplet. Le bouton Arrêter, le changement de conversation ou de compte et la fermeture définitive interrompent la requête. Tester une rotation pendant la génération, l'annulation puis un nouvel envoi, et vérifier l'absence de fragments dans l'historique ou la synchronisation.
+
+Contrôle du serveur le 12 décembre : omniai-assistant version 2 est ACTIVE. Cela confirme le déploiement, pas la présence d'un modèle distant configuré ni une réponse réelle du fournisseur. Aucun changement de production effectué.

@@ -59,6 +59,8 @@ class MainActivity : Activity() {
         var sending = false
         var generatingLocally = false
         var task: AssistantOperation? = null
+        var streamChat: Pair<String, String>? = null
+        var streamText = ""
         var image: java.io.File? = null
         val visualTurns = mutableListOf<Pair<String, String>>()
         var imageLoad = 0
@@ -68,6 +70,7 @@ class MainActivity : Activity() {
     private val sending get() = assistantState.sending
     private val generatingLocally get() = assistantState.generatingLocally
     private var chatFeedback: ChatFeedback? = null
+    private var streamView: TextView? = null
     private var displayedModelState: List<Any?>? = null
     private var chatCount = 80
     private var speech: TextToSpeech? = null
@@ -181,6 +184,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (assistantState.activity === this) assistantState.activity = null
         if (!isChangingConfigurations) {
+            cancelAssistantRequest()
             clearVisual()
             photoOutput?.delete()
         }
@@ -208,6 +212,7 @@ class MainActivity : Activity() {
         if (isDestroyed || isFinishing) return
         displayedOwner = owner
         composer = null
+        streamView = null
         statusView = null
         observedSettings = null
         val chat = if (cloud.ready && tab == "assistant") {
@@ -327,6 +332,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearConversation() {
+        cancelAssistantRequest()
         clearVisual()
         conversation = null
         draft = ""
@@ -460,6 +466,21 @@ class MainActivity : Activity() {
             render()
         }
         messages.takeLast(chatCount).forEach { appendBubble(it) }
+        if (assistantState.streamChat == (chat.owner to chat.id) && sending && generatingLocally) {
+            streamView = displayText(assistantState.streamText.ifBlank { "Préparation de la réponse locale…" }, 16f, Palette.text).apply {
+                background = rounded(Palette.surface, 18)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setLineSpacing(dp(4).toFloat(), 1f)
+                maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
+                setTextIsSelectable(false)
+            }.also { bubble ->
+                panel.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.START
+                    topMargin = dp(7)
+                    bottomMargin = dp(5)
+                })
+            }
+        }
         val creationMessage = messages.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content")
         if (creationMessage != null && imageCreationRequest(creationMessage) != null) {
             button("Ouvrir le Studio images") {
@@ -597,10 +618,7 @@ class MainActivity : Activity() {
         val wasSending = sending
         controls.addView(iconButton(Icon.SEND, if (wasSending) "Arrêter la réponse" else "Envoyer", primary = true) {
             if (wasSending) {
-                assistantState.task?.cancel()
-                assistantState.task = null
-                assistantState.sending = false
-                assistantState.generatingLocally = false
+                cancelAssistantRequest()
                 render(bottom = true)
                 return@iconButton
             }
@@ -681,13 +699,20 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun cancelAssistantRequest() {
+        assistantState.task?.cancel()
+        assistantState.task = null
+        assistantState.sending = false
+        assistantState.generatingLocally = false
+        assistantState.streamChat = null
+        assistantState.streamText = ""
+        streamView = null
+    }
+
     private fun clearVisual() {
         assistantState.imageLoad++
         assistantState.image?.let {
-            assistantState.task?.cancel()
-            assistantState.task = null
-            assistantState.sending = false
-            assistantState.generatingLocally = false
+            cancelAssistantRequest()
             it.delete()
         }
         assistantState.image = null
@@ -958,11 +983,27 @@ class MainActivity : Activity() {
         val turns = prior.map { LocalAiTurn(it.data.optString("role"), it.data.optString("content")) }
         assistantState.sending = true
         assistantState.generatingLocally = true
+        assistantState.streamChat = chat.owner to chat.id
+        assistantState.streamText = ""
         render(bottom = true)
-        assistantState.task = localAi.generate(localAiPrompt(message, turns, memories, language), chatTokenBudget(message)) { result ->
+        lateinit var request: AssistantOperation
+        request = localAi.generateStreaming(localAiPrompt(message, turns, memories, language), chatTokenBudget(message), { partial ->
+            if (assistantState.task === request && !request.canceled && cloud.owner == chat.owner) {
+                // Preview is transient; only the final successful reply is saved or synchronized.
+                assistantState.streamText = partial.take(32_000)
+                assistantState.activity?.let { activity ->
+                    if (!activity.isDestroyed && !activity.isFinishing && activity.tab == "assistant" && activity.conversation == chat.id) {
+                        activity.streamView?.text = assistantState.streamText
+                    }
+                }
+            }
+        }) { result ->
+            if (assistantState.task !== request || request.canceled) return@generateStreaming
             assistantState.task = null
             assistantState.generatingLocally = false
             assistantState.sending = false
+            assistantState.streamChat = null
+            assistantState.streamText = ""
             (assistantState.activity ?: this).run {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
                     result.onSuccess {
@@ -977,6 +1018,7 @@ class MainActivity : Activity() {
                 render(bottom = tab == "assistant" && conversation == chat.id)
             }
         }
+        assistantState.task = request
     }
 
     private fun modelState(): List<Any?> = listOf(localAi.profile, localAi.ready, localAi.visionReady, localAi.isDownloading, localAi.status)
