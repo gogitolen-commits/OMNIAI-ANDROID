@@ -10,3 +10,6 @@
 
 ## Validation
 Tester sur téléphone déverrouillé : micro refusé, moteur français absent, trois débits de lecture, interruption pendant génération et pendant lecture, reprise manuelle, absence de réactivation involontaire, phrase de réveil isolée et commande séparée. Tester les faux déclenchements, les accents et le bruit avec des personnes consentantes. Pas de validation acoustique revendiquée par les tests unitaires. Respecter les protections Android.
+
+## Recherche acoustique supplémentaire
+Le test n°18 a confirmé 0/12 détections du moteur publié, 8/12 et 5/72 faux déclenchements pour la grammaire équilibrée. Le nouveau corpus explore deux voix synthétiques, deux vitesses, les scores de confiance des mots et les phrases alternatives « Bonjour assistant » et « Assistant vocal ». Ces alternatives restent des candidats facultatifs, pas un changement du mot d'activation. Le test de référence reste bloquant ; aucun score synthétique ne valide le microphone d'un téléphone. Aucune nouvelle méthode n'est activée automatiquement.

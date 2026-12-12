@@ -78,6 +78,79 @@ def decode(model, pcm, grammar=None):
     return finals
 
 
+
+def decode_confident(model, pcm, grammar):
+    """Diagnostic only: report exact final transcripts and word confidences."""
+    from vosk import KaldiRecognizer
+    recognizer = KaldiRecognizer(model, 16000, json.dumps(grammar, ensure_ascii=False))
+    recognizer.SetWords(True)
+    finals = []
+    with wave.open(str(pcm), "rb") as audio:
+        while data := audio.readframes(1600):
+            if recognizer.AcceptWaveform(data):
+                result = json.loads(recognizer.Result())
+                words = result.get("result", [])
+                confidence = min((w.get("conf", 0.0) for w in words), default=0.0)
+                finals.append((normalize(result.get("text", "")), confidence))
+    return finals
+
+
+def extra_diagnostics(model, folder, balanced_grammar, candidate_wake):
+    # Separate stress corpus: avoid selecting a production threshold on the old
+    # corpus. All results remain exploratory and are not phone validation.
+    alternate = ["bonjour assistant", "assistant vocal"]
+    competing = ["bonjour", "assistant", "vocal", "bonjour monsieur",
+                 "bonjour a tous", "assistant virtuel", "message vocal",
+                 "appel vocal", "bonjour mon ami", "merci assistant",
+                 "bonjour les amis", "le message vocal", "sommelier"]
+    supported = lambda phrase: all(model.vosk_model_find_word(w) > 0 for w in phrase.split())
+    alternate = [p for p in alternate if supported(p)]
+    alternate_grammar = [p for p in alternate + competing if supported(p)] + ["[unk]"]
+    cases = [
+        ("Omni A I", "name"), ("Hé Omni A I", "name"),
+        ("Omni aï", "name"), ("Hey Omni AI", "name"),
+        ("Bonjour assistant", "alternate"), ("Assistant vocal", "alternate"),
+        ("Bonjour", "negative"), ("Assistant", "negative"),
+        ("Message vocal", "negative"), ("Appel vocal", "negative"),
+        ("Bonjour mon ami", "negative"), ("Merci assistant", "negative"),
+        ("Sommelier", "negative"), ("Omni", "negative"),
+        ("On y est", "negative"), ("Un ami a dit", "negative"),
+        ("Hé Omni A I ouvre Chrome", "negative"),
+        ("Je parle de Omni A I", "negative"),
+        ("Bonjour assistant ouvre Chrome", "negative"),
+        ("Assistant vocal ouvre Chrome", "negative"),
+        ("Il utilise un assistant vocal", "negative"),
+        ("Bonne soirée", "negative"),
+    ]
+    rows = []
+    for voice in ("fr", "fr+f2"):
+        for speed in (125, 165):
+            for phrase, label in cases:
+                source, pcm = folder / "extra-source.wav", folder / "extra-pcm.wav"
+                subprocess.run(["espeak-ng", "-v", voice, "-s", str(speed), "-w", str(source), phrase], check=True)
+                subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
+                                "-af", "apad=pad_dur=2", "-ar", "16000", "-ac", "1",
+                                "-c:a", "pcm_s16le", str(pcm)], check=True)
+                name = decode_confident(model, pcm, balanced_grammar) if balanced_grammar else []
+                alt = decode_confident(model, pcm, alternate_grammar) if alternate else []
+                rows.append({"phrase": phrase, "label": label, "voice": voice, "speed": speed,
+                             "name": name, "alternate": alt})
+    print("Exploratory confidence and alternate phrase corpus:", json.dumps(rows, ensure_ascii=False))
+    for field, expected, accepted in (("name", "name", candidate_wake),
+                                     ("alternate", "alternate", set(alternate))):
+        if not accepted:
+            print(field, "unavailable: vocabulary missing")
+            continue
+        for threshold in (0.0, 0.8, 0.9, 0.95):
+            hits = lambda row: any(text in accepted and conf >= threshold for text, conf in row[field])
+            positives = [row for row in rows if row["label"] == expected and
+                         (field != "alternate" or normalize(row["phrase"]) in accepted)]
+            negatives = [row for row in rows if row["label"] != expected]
+            print("Diagnostic", field, "threshold", threshold,
+                  "positive detections", sum(hits(row) for row in positives), "/", len(positives),
+                  "false activations", sum(hits(row) for row in negatives), "/", len(negatives))
+    # No threshold or alternative is automatically promoted into Android.
+
 def main():
     from vosk import Model, SetLogLevel
     SetLogLevel(-1)
@@ -145,6 +218,7 @@ def main():
             neg = [r for r in results if not r["expected"]]
             print(label, "positive detections:", sum(r[field] for r in pos), "/", len(pos))
             print(label, "false activations:", sum(r[field] for r in neg), "/", len(neg))
+        extra_diagnostics(model, folder, balanced_grammar, candidate_wake)
         # Only the shipped Android behavior controls the CI result. A candidate
         # passing this synthetic corpus is not a validated runtime wake word.
         if any(r["detected"] != r["expected"] for r in results):
