@@ -62,6 +62,16 @@ class WakeTrialActivity : Activity() {
             stopService(Intent(this, WakeTrialService::class.java))
             status.text = "Demande d’arrêt envoyée."
         }
+        // A manual path remains available even if Vosk misrecognizes the name.
+        // Stop the trial before asking the voice panel to acquire the microphone.
+        button("Ouvrir l’assistant vocal manuellement") {
+            if (isDeviceLocked(this)) {
+                status.text = "Déverrouille le téléphone pour ouvrir l’assistant."
+                return@button
+            }
+            stopService(Intent(this, WakeTrialService::class.java))
+            startActivity(Intent(this, VoiceToolActivity::class.java).putExtra("voice_home", true))
+        }
         button("Retour") { finish() }
         setContentView(ScrollView(this).apply { addView(column) })
         refresh()
