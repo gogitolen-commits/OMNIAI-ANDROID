@@ -97,13 +97,26 @@ def main():
                                if vocab[prefix] > 0 for p in aliases]
         grammar = candidates + ["[unk]"] if candidates and vocab["[unk]"] > 0 else None
         candidate_wake = {normalize(p) for p in candidates}
+        # A restricted grammar can hallucinate missing syllables. Include short
+        # incomplete calls and ordinary speech as competing paths, never as
+        # activation phrases. Keep this experiment separate from Android.
+        distractors = ["omni", "hé omni", "hey omni", "a omni", "homme", "homme ni",
+                       "oh mais", "oh mais aïe", "comme et", "bonjour", "merci",
+                       "on y est", "ouvre chrome", "je parle de omni ai",
+                       "hé omni ai ouvre chrome", "salut", "allume la lumière"]
+        competing = [p for p in distractors
+                     if all(model.vosk_model_find_word(w) > 0 for w in p.split())]
+        balanced_grammar = list(dict.fromkeys(candidates + competing + ["[unk]"])) if grammar else None
+        print("Experimental balanced grammar:", json.dumps(balanced_grammar, ensure_ascii=False))
         print("Experimental grammar (not in Android):", json.dumps(grammar, ensure_ascii=False))
         positives = ["Omni A I", "Hé Omni A I", "Omni aï", "Hé Omni aï"]
         negatives = ["Bonjour", "Ouvre Chrome", "Je parle de Omni A I",
                      "Hé Omni A I ouvre Chrome", "Comme les et", "Comme et",
                      "Un homme nie", "On y est", "Oh mais aïe",
                      "Salut comment ça va", "Allume la lumière", "Merci beaucoup",
-                     "Je ne sais pas", "Omni"]
+                     "Je ne sais pas", "Omni", "Hé Omni", "Omni ouvre Chrome",
+                     "Comme il est", "Un ami a dit", "Oh mais non", "Aïe",
+                     "Je dis omni", "Bonne nuit", "On est là", "Sommelier"]
         cases = [(True, p) for p in positives] + [(False, p) for p in negatives]
         results = []
         for speed in (115, 145, 175):
@@ -115,13 +128,17 @@ def main():
                                 "-c:a", "pcm_s16le", str(pcm)], check=True)
                 baseline = decode(model, pcm)
                 candidate = decode(model, pcm, grammar) if grammar else []
+                balanced = decode(model, pcm, balanced_grammar) if balanced_grammar else []
                 results.append({"phrase": phrase, "speed": speed, "expected": expected,
                                 "detected": any(normalize(t) in WAKE for t in baseline),
                                 "candidate_detected": any(normalize(t) in candidate_wake for t in candidate),
-                                "final_transcripts": baseline, "candidate_transcripts": candidate})
+                                "balanced_detected": any(normalize(t) in candidate_wake for t in balanced),
+                                "final_transcripts": baseline, "candidate_transcripts": candidate,
+                                "balanced_transcripts": balanced})
         print(json.dumps(results, ensure_ascii=False, indent=2))
-        for label, field in (("Android baseline", "detected"), ("Experimental grammar", "candidate_detected")):
-            if field == "candidate_detected" and grammar is None:
+        for label, field in (("Android baseline", "detected"), ("Experimental grammar", "candidate_detected"),
+                             ("Experimental balanced grammar", "balanced_detected")):
+            if field != "detected" and grammar is None:
                 print(label, "unavailable: no valid vocabulary or unknown token")
                 continue
             pos = [r for r in results if r["expected"]]
