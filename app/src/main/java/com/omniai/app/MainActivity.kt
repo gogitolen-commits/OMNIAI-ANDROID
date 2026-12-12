@@ -478,6 +478,14 @@ class MainActivity : Activity() {
             button("Demander une réponse au dernier message") {
                 sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt))
             }
+            if (feedback?.offerServer == true && allowCloudReplies()) {
+                button("Essayer le moteur en ligne · Supabase") {
+                    confirm("Envoyer cette demande et son contexte pertinent au serveur OMNIAI ? Les souvenirs sont inclus uniquement si la mémoire est activée. Aucun envoi automatique en cas d’échec local.") {
+                        if (!sending && owner == chat.owner && allowCloudReplies() && conversation == chat.id)
+                            sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt), preferServer = true)
+                    }
+                }
+            }
         }
     }
 
@@ -799,9 +807,10 @@ class MainActivity : Activity() {
         sendToAssistant(chat, message, prior)
     }
 
-    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>) {
+    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>, preferServer: Boolean = false) {
         if (sending) return
         chatFeedback = null
+        if (owner != chat.owner || (preferServer && !allowCloudReplies())) return
         imageCreationRequest(message)?.let { request ->
             appendReply(chat, imageCreationReply(request))
             render(bottom = true)
@@ -833,8 +842,17 @@ class MainActivity : Activity() {
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
         val localReply = { localAssistantReply(message, recalled, prefs.language) }
-        val external = useAppsScript()
-        if (localAi.canGenerate && !external) {
+        val external = useAppsScript() && !preferServer
+        val local = localAi.canGenerate && !external && !preferServer
+        val limit = if (local) LOCAL_CHAT_MESSAGE_LIMIT else SERVER_CHAT_MESSAGE_LIMIT
+        if (message.length > limit) {
+            val reason = "Demande de ${message.length} caractères ; ce moteur accepte $limit caractères par message. Découpe le texte en plusieurs parties pour éviter une réponse incomplète."
+            appendReply(chat, reason)
+            chatFeedback = ChatFeedback(chat.id, "Demande trop longue · aucun envoi au moteur", retryAfterNotice = true, offerServer = local && allowCloudReplies() && message.length <= SERVER_CHAT_MESSAGE_LIMIT)
+            render(bottom = true)
+            return
+        }
+        if (local) {
             generateLocalReply(chat, message, prior, recalled, prefs.language)
             return
         }
@@ -867,8 +885,8 @@ class MainActivity : Activity() {
                             else -> {
                                 appendReply(chat, answer.reply)
                                 if (answer.mode == "fallback") {
-                                    chatFeedback = ChatFeedback(chat.id, "Supabase · Réponse de base")
-                                }
+                                    chatFeedback = ChatFeedback(chat.id, "Supabase · Réponse de base, sans modèle")
+                                } else chatFeedback = ChatFeedback(chat.id, if (external) "Google Apps Script · Réponse en ligne" else "Supabase · Réponse du modèle en ligne")
                             }
                         }
                     }.onFailure {
@@ -898,7 +916,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private data class ChatFeedback(val conversation: String, val message: String, val retryAfterNotice: Boolean = false)
+    private data class ChatFeedback(val conversation: String, val message: String, val retryAfterNotice: Boolean = false, val offerServer: Boolean = false)
 
     private fun searchWikipedia(chat: LocalRow, query: String, language: String) {
         val task = AssistantOperation()
@@ -947,10 +965,13 @@ class MainActivity : Activity() {
             assistantState.sending = false
             (assistantState.activity ?: this).run {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
-                    result.onSuccess { appendReply(chat, it) }.onFailure {
+                    result.onSuccess {
+                        appendReply(chat, it)
+                        chatFeedback = ChatFeedback(chat.id, "IA locale · " + (localAi.lastInferenceProfile?.title ?: localAi.profile.title))
+                    }.onFailure {
                         val simple = localAssistantReply(message, memories, language)
                         appendReply(chat, simple ?: "Le modèle n’a pas pu répondre. Tu peux relancer la demande.")
-                        chatFeedback = ChatFeedback(chat.id, "Erreur de génération locale · Relance possible", retryAfterNotice = true)
+                        chatFeedback = ChatFeedback(chat.id, "Erreur de génération locale · Relance possible", retryAfterNotice = true, offerServer = allowCloudReplies())
                     }
                 }
                 render(bottom = tab == "assistant" && conversation == chat.id)
