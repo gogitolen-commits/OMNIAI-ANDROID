@@ -1008,7 +1008,7 @@ internal class VoicePanel(
         active = true
         val rates = floatArrayOf(0.85f, 1.0f, 1.15f)
         android.app.AlertDialog.Builder(context).setTitle("Débit de la voix française locale")
-            .setSingleChoiceItems(arrayOf("Lent", "Normal", "Rapide"), rates.indexOf(speechRate)) { dialog, index ->
+            .setSingleChoiceItems(arrayOf("Lent", "Normal", "Rapide"), rates.indices.firstOrNull { rates[it] == speechRate } ?: 1) { dialog, index ->
                 speechRate = safeVoiceRate(rates[index])
                 voicePrefs.edit().putFloat("rate", speechRate).apply()
                 status.text = "Débit enregistré. Touche Micro pour reprendre."
