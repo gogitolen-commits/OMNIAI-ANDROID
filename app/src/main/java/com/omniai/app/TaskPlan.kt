@@ -4,6 +4,7 @@ package com.omniai.app
 internal sealed interface TaskStep {
     data class Calculate(val expression: String, val answer: String) : TaskStep
     data class Research(val topic: String) : TaskStep
+    data class Pause(val seconds: Int) : TaskStep
     data class Android(val command: VoiceCommand) : TaskStep
 }
 
@@ -35,19 +36,25 @@ internal object TaskPlan {
             val action = VoiceCommands.parse(part)?.singleOrNull() ?: return null
             // Launching another app leaves the foreground: it must be terminal. A draft always needs human review.
             when (action) {
-                is VoiceCommand.Volume -> TaskStep.Android(action)
+                is VoiceCommand.Pause -> TaskStep.Pause(action.seconds)
+                is VoiceCommand.Volume, is VoiceCommand.Reminder -> TaskStep.Android(action)
                 is VoiceCommand.Open, is VoiceCommand.Settings, is VoiceCommand.Draft,
-                is VoiceCommand.CalendarDraft -> if (index == parts.lastIndex) TaskStep.Android(action) else return null
+                is VoiceCommand.CalendarDraft, is VoiceCommand.MapSearch -> if (index == parts.lastIndex) TaskStep.Android(action) else return null
                 else -> return null
             }
         }
+        if (steps.filterIsInstance<TaskStep.Pause>().sumOf { it.seconds } > 60) return null
         return steps
     }
 
     fun label(step: TaskStep): String = when (step) {
         is TaskStep.Calculate -> "Calculer : " + step.expression
         is TaskStep.Research -> "Rechercher sur Internet : " + step.topic
+        is TaskStep.Pause -> "Attendre ${step.seconds} secondes"
         is TaskStep.Android -> when (val command = step.command) {
+            is VoiceCommand.MapSearch -> "Ouvrir la carte : " + command.place
+            is VoiceCommand.Reminder -> "Enregistrer un rappel : " + command.title +
+                (command.delayMinutes?.let { " dans $it minutes" } ?: " à ${command.time.hour} h ${command.time.minute.toString().padStart(2, '0')}" + if (command.time.tomorrow) " demain" else "")
             is VoiceCommand.Open -> "Ouvrir " + command.name
             is VoiceCommand.Settings -> "Ouvrir les réglages " + command.section
             is VoiceCommand.Volume -> command.percent?.let { "Régler le volume à $it %" }

@@ -761,6 +761,7 @@ internal class VoicePanel(
 
     private fun runCommands(commands: List<VoiceCommand>, id: Int) {
         val cloud = app.cloud
+        val actionOwner = cloud.owner
         val actions = commands.flatMap { command ->
             if (command !is VoiceCommand.Routine) listOf(command) else {
                 val matches = cloud.data.list(cloud.owner, CloudTable.AUTOMATIONS).filter {
@@ -781,7 +782,7 @@ internal class VoicePanel(
         }
         val outcome = mutableListOf<String>()
         fun advance(index: Int) {
-            if (!active || generation != id || isDeviceLocked(context)) return
+            if (!active || generation != id || !isShown || isDeviceLocked(context) || cloud.owner != actionOwner) return
             val command = actions[index]
             if (command == VoiceCommand.Stop) {
                 stopAndClose()
@@ -820,7 +821,8 @@ internal class VoicePanel(
         releaseRecognizer()
         val completed = mutableListOf<String>()
         val references = mutableListOf<String>()
-        fun valid() = active && id == generation && isShown && !isDeviceLocked(context)
+        val planOwner = app.cloud.owner
+        fun valid() = active && id == generation && isShown && !isDeviceLocked(context) && app.cloud.owner == planOwner
         fun finish(message: String = "") {
             if (!valid()) return
             speak((completed + listOf(message).filter { it.isNotBlank() }).joinToString("\n"))
@@ -835,6 +837,14 @@ internal class VoicePanel(
                 is TaskStep.Calculate -> {
                     completed.add("${index + 1}. Résultat : ${step.answer}")
                     handler.post { advance(index + 1) }
+                }
+                is TaskStep.Pause -> {
+                    handler.postDelayed({
+                        if (valid()) {
+                            completed.add("${index + 1}. Pause terminée.")
+                            advance(index + 1)
+                        }
+                    }, step.seconds * 1000L)
                 }
                 is TaskStep.Research -> {
                     localGeneration = PublicWebSearch.compare(step.topic) { result ->
