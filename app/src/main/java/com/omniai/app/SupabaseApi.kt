@@ -26,7 +26,8 @@ internal fun request(
     method: String = "GET",
     body: JSONObject? = null,
     headers: Map<String, String> = emptyMap(),
-    operation: AssistantOperation? = null
+    operation: AssistantOperation? = null,
+    readTimeoutMs: Int = 20_000
 ): HttpResponse {
     require(url.protocol == "https")
     val connection = url.openConnection() as HttpURLConnection
@@ -36,7 +37,7 @@ internal fun request(
         connection.instanceFollowRedirects = false
         connection.requestMethod = method
         connection.connectTimeout = 12_000
-        connection.readTimeout = 20_000
+        connection.readTimeout = readTimeoutMs
         connection.setRequestProperty("Accept", "application/json")
         for ((name, value) in headers) connection.setRequestProperty(name, value)
         if (body != null) {
@@ -79,6 +80,16 @@ internal class SupabaseApi {
 
     fun assistant(token: String, prompt: JSONObject, operation: AssistantOperation): AssistantAnswer =
         AssistantAnswer.decode(JSONObject(call("/functions/v1/omniai-assistant", "POST", prompt, token, operation = operation)))
+
+    fun photo(token: String, body: JSONObject, operation: AssistantOperation): PhotoGenerationResponse {
+        val headers = mapOf("apikey" to PUBLISHABLE_KEY, "Authorization" to "Bearer $token")
+        val response = request(URL(BASE + "/functions/v1/generate-photo"), "POST", body, headers,
+            operation, readTimeoutMs = 75_000)
+        val json = runCatching { JSONObject(response.text) }.getOrNull()
+            ?: throw HttpFailure(response.status)
+        if (!json.has("success")) throw HttpFailure(response.status)
+        return PhotoGenerationClient.decode(json, body.optString("action") == "generate")
+    }
 
     fun rows(table: CloudTable, token: String, owner: String, after: String?): JSONArray {
         val order = if (table == CloudTable.PREFERENCES) "" else "&order=id.asc"

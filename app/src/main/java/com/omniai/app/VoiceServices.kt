@@ -26,7 +26,45 @@ import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import java.util.concurrent.Executors
 
-class OmniaiVoiceService : VoiceInteractionService()
+class OmniaiVoiceService : VoiceInteractionService() {
+    private var registered = false
+    private val wakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != WakeTrialService.DETECTED || isDeviceLocked(context)) return
+            if (isActiveService(context, ComponentName(context, OmniaiVoiceService::class.java))) {
+                // Do not request screen data or execute a command from the wake signal.
+                runCatching { showSession(Bundle(), 0) }
+            }
+        }
+    }
+
+    override fun onReady() {
+        super.onReady()
+        if (!registered) {
+            androidx.core.content.ContextCompat.registerReceiver(this, wakeReceiver,
+                android.content.IntentFilter(WakeTrialService.DETECTED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+            registered = true
+        }
+    }
+
+    override fun onShutdown() {
+        releaseReceiver()
+        super.onShutdown()
+    }
+
+    override fun onDestroy() {
+        releaseReceiver()
+        super.onDestroy()
+    }
+
+    private fun releaseReceiver() {
+        if (registered) {
+            unregisterReceiver(wakeReceiver)
+            registered = false
+        }
+    }
+}
 
 class OmniaiVoiceSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = OmniaiVoiceSession(this)
@@ -84,8 +122,10 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
         }, liveCapture = {
             openFromSession(Intent(sessionContext, LiveVisionConsentActivity::class.java))
             hide()
-        }, openImageStudio = {
-            openFromSession(Intent(sessionContext, ImageStudioActivity::class.java))
+        }, openImageStudio = { prompt ->
+            openFromSession(Intent(sessionContext, ImageStudioActivity::class.java).apply {
+                if (prompt != null) putExtra("photo_prompt", prompt)
+            })
             hide()
         }).also { panel = it }
     }
@@ -93,6 +133,7 @@ private class OmniaiVoiceSession(private val sessionContext: Context) : VoiceInt
     @Suppress("DEPRECATION")
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        sessionContext.stopService(Intent(sessionContext, WakeTrialService::class.java))
         val wasShown = shown
         shown = true
         applyScreenPolicy()
@@ -428,10 +469,16 @@ class VoiceToolActivity : Activity() {
                 startActivity(Intent(this, MainActivity::class.java)
                     .putExtra("voice_preferences", true)
                     .putExtra("return_to_voice", true))
+            }, openTextChat = {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .putExtra("open_text_chat", true)
+                    .putExtra("return_to_voice", true))
             }, liveCapture = {
                 startActivity(Intent(this, LiveVisionConsentActivity::class.java))
-            }, openImageStudio = {
-                startActivity(Intent(this, ImageStudioActivity::class.java))
+            }, openImageStudio = { prompt ->
+                startActivity(Intent(this, ImageStudioActivity::class.java).apply {
+                    if (prompt != null) putExtra("photo_prompt", prompt)
+                })
             })
         setContentView(panel)
         panel.post {
@@ -449,7 +496,11 @@ class VoiceToolActivity : Activity() {
             } else if (intent.getBooleanExtra("voice_camera", false) && savedInstanceState == null) {
                 panel.activate(listenNow = false)
                 takePhoto()
-            } else panel.activate(listenNow = !voiceHome && hasMicrophone(this) && savedInstanceState == null)
+            } else {
+                val fromTile = intent.getBooleanExtra("voice_tile", false)
+                panel.activate(listenNow = (!voiceHome || fromTile) && foreground &&
+                    hasMicrophone(this) && !isDeviceLocked(this) && savedInstanceState == null)
+            }
         }
     }
 
@@ -461,6 +512,7 @@ class VoiceToolActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        stopService(Intent(this, WakeTrialService::class.java))
         if (resumeImageVoice) resumeVoiceForImage()
     }
 

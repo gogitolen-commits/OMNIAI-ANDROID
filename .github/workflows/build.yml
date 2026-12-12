@@ -2,7 +2,7 @@ name: Build OMNIAI APK
 
 on:
   pull_request:
-    branches: [ main, 'codex/omniai-1.6.1', 'codex/omniai-2.0' ]
+    branches: [ main, 'codex/omniai-1.6.1', 'codex/omniai-2.0', 'codex/omniai-2.1' ]
   push:
     branches: [ main ]
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
           node-version: "24"
 
       - name: Tester la fonction Supabase
-        run: node --test supabase/functions/omniai-assistant/assistant.test.mjs
+        run: node --test supabase/functions/omniai-assistant/assistant.test.mjs supabase/functions/generate-photo/photo.test.mjs
 
       - name: Tester et compiler OMNIAI
         run: gradle --no-daemon -PomniaiArm64Only=true testDebugUnitTest lintDebug assembleDebug assembleRelease
@@ -81,3 +81,6 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Compiler le moteur diffusion expérimental sans publication
+        run: gradle --no-daemon -PomniaiArm64Only=true -PomniaiExperimentalStudio=true testDebugUnitTest assembleDebug

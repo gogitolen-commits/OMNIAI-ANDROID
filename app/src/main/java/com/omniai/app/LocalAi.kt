@@ -54,6 +54,11 @@ internal fun chooseInferenceProfile(
     return candidates.firstOrNull { installed(it) && it.memoryAllows(available, lowMemory, vision) }
 }
 
+internal fun recommendLocalProfile(available: Long, lowMemory: Boolean, vision: Boolean): LocalModelProfile? =
+    listOf(LocalModelProfile.ADVANCED, LocalModelProfile.LIGHT).firstOrNull {
+        it.memoryAllows(available, lowMemory, vision)
+    }
+
 internal class LocalAi(context: Context) {
     private val memory = context.getSystemService(android.app.ActivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -158,8 +163,15 @@ internal class LocalAi(context: Context) {
     fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, 256, image, result)
 
-    fun lookTemporary(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
-        infer(prompt, 256, image, result, deleteImage = true)
+    fun lookTemporary(image: File, prompt: String, cachedOcr: String? = null, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, 256, image, result, deleteImage = true, cachedOcr = cachedOcr)
+
+    fun availableMemoryMiB(): Long = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo).availMem / (1024L * 1024)
+
+    fun recommendedProfile(vision: Boolean = false): LocalModelProfile? {
+        val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
+        return recommendLocalProfile(available.availMem, available.lowMemory, vision)
+    }
 
     // OCR does not require the language model or the vision projector.
     fun recognizeImageText(image: File, result: (Result<String>) -> Unit): AssistantOperation {
@@ -177,7 +189,7 @@ internal class LocalAi(context: Context) {
         return request
     }
 
-    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false, progress: ((String) -> Unit)? = null, deleteImage: Boolean = false): AssistantOperation {
+    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false, progress: ((String) -> Unit)? = null, deleteImage: Boolean = false, cachedOcr: String? = null): AssistantOperation {
         val selected = profile
         val request = AssistantOperation()
         var lastUpdate = 0L
@@ -192,7 +204,7 @@ internal class LocalAi(context: Context) {
             val answer = runCatching {
                 check(!request.canceled)
                 if (Build.VERSION.SDK_INT >= 28) {
-                    val ocr = image?.let { readImageText(it, request) }.orEmpty()
+                    val ocr = image?.let { cachedOcr?.take(1800) ?: readImageText(it, request) }.orEmpty()
                     check(!request.canceled)
                     val exact = if (image != null && requestsImageCalculation(prompt)) imageCalculation(ocr) else null
                     val guidance = if (image != null) verifiedImageGuidance(prompt, ocr) else null

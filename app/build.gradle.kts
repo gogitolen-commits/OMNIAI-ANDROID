@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId = "com.omniai.app"
-        minSdk = if (experimentalStudio) 24 else 23
+        minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.6.0"
+        versionCode = 23
+        versionName = "3.0.0-preview.5"
         if (providers.gradleProperty("omniaiArm64Only").orNull == "true") {
             ndk.abiFilters.add("arm64-v8a")
         }
@@ -39,6 +39,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")

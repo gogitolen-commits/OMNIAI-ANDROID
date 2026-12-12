@@ -42,15 +42,20 @@ internal class VoicePanel(
     private val voiceHome: Boolean = false,
     private val openSettings: (() -> Unit)? = null,
     private val liveCapture: (() -> Unit)? = null,
-    private val openImageStudio: (() -> Unit)? = null
+    private val openImageStudio: ((String?) -> Unit)? = null,
+    private val openTextChat: (() -> Unit)? = null
 ) : FrameLayout(ContextThemeWrapper(source, R.style.AppTheme)) {
     private val handler = Handler(Looper.getMainLooper())
     private val runner = VoiceActionRunner(context, launch)
     private val app get() = context.applicationContext as OmniaiApplication
     private var localGeneration: AssistantOperation? = null
     private var proposedAction: VoiceCommand? = null
+    private var proposedTasks: List<TaskStep>? = null
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
+    private val voicePrefs = context.getSharedPreferences("omniai_local_voice", Context.MODE_PRIVATE)
+    private var speechRate = safeVoiceRate(voicePrefs.getFloat("rate", 1.0f))
+    private var spokenAnswer = ""
     private var speechReady = false
     private var speechUnavailable = false
     private var pendingSpeech: Pair<Int, String>? = null
@@ -124,8 +129,20 @@ internal class VoicePanel(
     }
     private val confirmAction = button("Confirmer l’action", Palette.cyan, Palette.onCyan) {
         val command = proposedAction
+        val tasks = proposedTasks
         clearProposal()
-        if (command != null && active && !isDeviceLocked(context)) runCommands(listOf(command), generation)
+        if (active && !isDeviceLocked(context)) {
+            if (tasks != null) runTaskPlan(tasks, generation)
+            else if (command != null) runCommands(listOf(command), generation)
+        }
+    }.apply { visibility = GONE }
+    private val cancelPlan = button("Annuler la suite", Palette.elevated, Palette.text) {
+        clearProposal()
+        speech?.stop()
+        pendingSpeech = null
+        speaking = false
+        stopInterruption()
+        speak("Suite annulée. Aucune tâche n’a été lancée.")
     }.apply { visibility = GONE }
 
     init {
@@ -141,10 +158,16 @@ internal class VoicePanel(
                     settings()
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
+            openTextChat?.let { chat ->
+                addView(button("Chat texte et conversations", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    chat()
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
             openImageStudio?.let { studio ->
                 addView(button("Studio images IA", Palette.elevated, Palette.text) {
                     pauseForMedia()
-                    studio()
+                    studio(null)
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
             addView(orb, dp(if (immersive) 230 else 145), dp(if (immersive) 230 else 145))
@@ -155,6 +178,14 @@ internal class VoicePanel(
             }
             addView(title, -1, -2)
             addView(phase, -1, -2)
+            if (voiceHome) {
+                addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
+                addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
+                    pauseForMedia()
+                    active = true
+                    status.text = "Réponse interrompue. Micro en pause ; touche Micro pour reprendre."
+                }, -1, dp(48))
+            }
             addView(indicator, -1, -2)
             addView(wakeBadge, -1, -2)
             addView(status, -1, -2)
@@ -163,6 +194,7 @@ internal class VoicePanel(
             addView(imagePreview, -1, dp(112))
             addView(imageActions, -1, -2)
             addView(confirmAction, -1, dp(48))
+            addView(cancelPlan, -1, dp(48))
             if (screenQuestion != null && directMode != null) {
                 val options = LinearLayout(context).apply {
                     addView(button("Analyser l’écran", Palette.elevated, Palette.text) {
@@ -323,10 +355,12 @@ internal class VoicePanel(
     fun pauseForMedia() {
         streamingReply = false
         speechId = ""
+        spokenAnswer = ""
         streamDisplay = null
         sentenceStream.clear()
         speechQueue.clear()
         cancelScreen?.invoke()
+        clearProposal()
         webSources.text = ""
         webSources.visibility = GONE
         resetWake()
@@ -463,18 +497,17 @@ internal class VoicePanel(
             override fun onResults(results: Bundle?) {
                 if (!active || id != generation || currentRecognizer !== recognizer) return
                 val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val heard = if (wakeMode) alternatives.take(3).firstOrNull { wakeCommand(it) != null }
-                    else alternatives.firstOrNull()
+                val heard = alternatives.firstOrNull()
                 releaseRecognizer()
                 orb.listening(false)
                 if (wakeMode) {
-                    val request = wakeCommand(heard.orEmpty())
-                    if (request == null) retryWake(id)
+                    if (!isWakeTrialPhrase(heard.orEmpty())) retryWake(id)
                     else if (!isDeviceLocked(context) && isShown) {
                         resetWake()
                         handsFree = true
                         quietRetries = 0
-                        if (request.isBlank()) listen() else execute(request)
+                        status.text = "Mot d’activation détecté. Dis ta demande séparément."
+                        listen()
                     } else endWake("Écoute arrêtée.")
                 } else if (heard.isNullOrBlank()) {
                     phase.text = "EN PAUSE"
@@ -575,15 +608,31 @@ internal class VoicePanel(
             return
         }
         val normalized = VoiceCommands.normalize(phrase)
+        if (TaskPlan.requested(phrase)) {
+            val tasks = TaskPlan.parse(phrase)
+            if (tasks == null) {
+                speak("Suite non reconnue ou non autorisée. Exemple : enchaîne : calcule deux fois trois puis recherche les planètes puis ouvre Chrome. Les ouvertures d’application et brouillons doivent être en dernier.")
+            } else {
+                proposedTasks = tasks
+                confirmAction.text = "Démarrer les tâches"
+                confirmAction.visibility = VISIBLE
+                cancelPlan.visibility = VISIBLE
+                speak("J’ai préparé ${tasks.size} tâches. Vérifie la liste avant de démarrer.")
+                status.text = tasks.mapIndexed { index, step -> "${index + 1}. ${TaskPlan.label(step)}" }.joinToString("\n")
+            }
+            return
+        }
         if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
             context.stopService(Intent(context, LiveVisionService::class.java))
             speak("Partage d’écran arrêté.")
             return
         }
-        if (openImageStudio != null && (normalized in setOf("ouvre le studio images", "studio images", "genere une image", "cree une image", "creer une image") ||
-                normalized.startsWith("cree une illustration") || normalized.startsWith("genere une illustration"))) {
-            pauseForMedia()
-            openImageStudio.invoke()
+        imageCreationRequest(phrase)?.let { request ->
+            if (openImageStudio != null && request != ImageCreationRequest.UNSPECIFIED) {
+                pauseForMedia()
+                openImageStudio.invoke(if (request == ImageCreationRequest.PHOTOREALISTIC)
+                    photoPromptFromRequest(phrase) else null)
+            } else speak(imageCreationReply(request))
             return
         }
         val publicTopic = publicSearchTopic(phrase)
@@ -593,27 +642,33 @@ internal class VoicePanel(
             } else searchPublicKnowledge(publicTopic, id)
             return
         }
-        if (visualFile == null && LiveScreenState.running && isScreenRequest(normalized) &&
-            !isImageTextRequest(normalized) && app.localAi.canLook) {
-            val snapshot = LiveScreenState.image()
+        val liveId = LiveScreenState.frameId()
+        val liveContext = liveId?.let { LiveScreenState.context(it) }.orEmpty()
+        val liveQuestion = isScreenRequest(normalized) ||
+            (early == null && liveContext.isNotBlank() && liveVisualFollowup(normalized))
+        if (visualFile == null && LiveScreenState.running && liveQuestion &&
+            !isImageTextRequest(normalized) && app.localAi.canLook && liveId != null) {
+            val snapshot = LiveScreenState.snapshot(liveId)
             if (snapshot != null) {
-                val file = runCatching { try { storeVisionImage(context, snapshot) } finally { snapshot.recycle() } }.getOrElse {
+                val file = runCatching { try { storeVisionImage(context, snapshot.bitmap) } finally { snapshot.bitmap.recycle() } }.getOrElse {
                     speak("L’image temporaire n’a pas pu être préparée. Vérifie le stockage disponible.")
                     return
                 }
                 phase.text = "ANALYSE VISUELLE LOCALE"
                 status.text = "Analyse de la dernière image acceptée. Les petits détails peuvent être incertains."
-                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase)) { result ->
+                localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase, liveContext), cachedOcr = snapshot.text) { result ->
                     if (!active || generation != id || !LiveScreenState.running || isDeviceLocked(context)) return@lookTemporary
                     localGeneration = null
-                    speak(result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." })
+                    val answer = result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." }
+                    if (result.isSuccess) LiveScreenState.remember(liveId, phrase, answer)
+                    speak(answer)
                 }
                 localGeneration?.let(LiveScreenState::trackAnalysis)
                 return
             }
         }
         val explicitVisual = normalized.startsWith("analyse visuellement") && screenQuestion != null
-        if (visualFile == null && LiveScreenState.running && !explicitVisual && isScreenRequest(normalized)) {
+        if (visualFile == null && LiveScreenState.running && !explicitVisual && liveQuestion) {
             val current = LiveScreenState.current()
             if (current == null) {
                 speak("Aucun texte récent accessible. Vérifie que l’application partagée est visible et n’affiche pas de contenu privé.")
@@ -720,8 +775,8 @@ internal class VoicePanel(
                 steps
             }
         }
-        if (actions.size > 10) {
-            status.text = "Cette suite contient trop de commandes."
+        if (actions.isEmpty() || actions.size > 10) {
+            speak("Cette suite est vide ou contient trop de commandes.")
             return
         }
         val outcome = mutableListOf<String>()
@@ -732,10 +787,15 @@ internal class VoicePanel(
                 stopAndClose()
                 return
             }
-            val response = runner.perform(command)
-            outcome.add(response)
-            status.text = response
+            val result = runner.performTracked(command)
+            outcome.add(result.message)
+            status.text = result.message
             val next = index + 1
+            if (!result.canContinue) {
+                if (next < actions.size) outcome.add("Suite arrêtée : les commandes restantes n’ont pas été exécutées.")
+                if (active && generation == id && isShown) speak(outcome.joinToString(" "))
+                return
+            }
             if (command is VoiceCommand.Pause) {
                 handler.postDelayed({
                     if (active && generation == id && !isDeviceLocked(context)) {
@@ -744,6 +804,74 @@ internal class VoicePanel(
                 }, command.seconds * 1000L)
             } else if (next == actions.size) speak(outcome.joinToString(" "))
             else handler.postDelayed({ advance(next) }, 350)
+        }
+        advance(0)
+    }
+
+    private fun runTaskPlan(tasks: List<TaskStep>, id: Int) {
+        // A single explicit confirmation starts a bounded plan, never a model-generated action.
+        // Stop/replacement invalidates generation and cancels the current request.
+        speechId = ""
+        pendingSpeech = null
+        speaking = false
+        speech?.stop()
+        stopInterruption()
+        handler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        val completed = mutableListOf<String>()
+        val references = mutableListOf<String>()
+        fun valid() = active && id == generation && isShown && !isDeviceLocked(context)
+        fun finish(message: String = "") {
+            if (!valid()) return
+            speak((completed + listOf(message).filter { it.isNotBlank() }).joinToString("\n"))
+        }
+        fun advance(index: Int) {
+            if (!valid()) return
+            if (index == tasks.size) { finish(); return }
+            phase.text = "TÂCHE ${index + 1}/${tasks.size}"
+            val step = tasks[index]
+            status.text = (completed + TaskPlan.label(step)).joinToString("\n")
+            when (step) {
+                is TaskStep.Calculate -> {
+                    completed.add("${index + 1}. Résultat : ${step.answer}")
+                    handler.post { advance(index + 1) }
+                }
+                is TaskStep.Research -> {
+                    localGeneration = PublicWebSearch.compare(step.topic) { result ->
+                        if (!valid()) return@compare
+                        localGeneration = null
+                        val report = result.getOrNull()
+                        val found = report?.references.orEmpty()
+                        if (found.isEmpty()) {
+                            finish("Arrêt : aucune source exploitable pour la tâche ${index + 1}.")
+                            return@compare
+                        }
+                        found.take(3).forEach { ref ->
+                            references.add("Tâche ${index + 1} · ${ref.provider} : ${ref.title}\n${ref.url}")
+                        }
+                        webSources.text = references.joinToString("\n\n")
+                        android.text.util.Linkify.addLinks(webSources, android.text.util.Linkify.WEB_URLS)
+                        webSources.visibility = VISIBLE
+                        completed.add("${index + 1}. Extrait à vérifier · ${found.first().provider} : ${found.first().excerpt.take(300)}")
+                        handler.post { advance(index + 1) }
+                    }
+                }
+                is TaskStep.Android -> {
+                    val result = runner.performTracked(step.command)
+                    completed.add("${index + 1}. ${result.message}")
+                    if (result.canContinue) {
+                        handler.post { advance(index + 1) }
+                    } else {
+                        val suffix = when (result.state) {
+                            ActionState.FAILED -> "Suite arrêtée : l’action a échoué."
+                            ActionState.ATTENTION -> "Suite arrêtée : vérification nécessaire."
+                            ActionState.HANDOFF -> "Suite transmise à Android. Vérifie dans l’application ouverte."
+                            ActionState.COMPLETED -> ""
+                        }
+                        finish(suffix)
+                    }
+                }
+            }
         }
         advance(0)
     }
@@ -850,8 +978,10 @@ internal class VoicePanel(
     }
 
     private fun clearProposal() {
+        proposedTasks = null
         proposedAction = null
         confirmAction.visibility = GONE
+        cancelPlan.visibility = GONE
     }
 
     private fun describeProposal(action: VoiceCommand) = when (action) {
@@ -871,6 +1001,19 @@ internal class VoicePanel(
         currentRecognizer = null
         old.cancel()
         old.destroy()
+    }
+
+    private fun chooseSpeechRate() {
+        pauseForMedia()
+        active = true
+        val rates = floatArrayOf(0.85f, 1.0f, 1.15f)
+        android.app.AlertDialog.Builder(context).setTitle("Débit de la voix française locale")
+            .setSingleChoiceItems(arrayOf("Lent", "Normal", "Rapide"), rates.indices.firstOrNull { rates[it] == speechRate } ?: 1) { dialog, index ->
+                speechRate = safeVoiceRate(rates[index])
+                voicePrefs.edit().putFloat("rate", speechRate).apply()
+                status.text = "Débit enregistré. Touche Micro pour reprendre."
+                dialog.dismiss()
+            }.setNegativeButton("Annuler", null).show()
     }
 
     private fun speak(text: String) {
@@ -930,9 +1073,10 @@ internal class VoicePanel(
             phase.text = "RÉPONSE ÉCRITE · VOIX FRANÇAISE LOCALE ABSENTE"
             return resumeListening(id)
         }
-        engine.setSpeechRate(1.0f)
+        engine.setSpeechRate(speechRate)
         speechId = "omniai-$id-${++speechSequence}"
-        speaking = engine.speak(frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength()),
+        spokenAnswer = frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength())
+        speaking = engine.speak(spokenAnswer,
             TextToSpeech.QUEUE_FLUSH, null, speechId) == TextToSpeech.SUCCESS
         if (!speaking) {
             speechId = ""
@@ -970,7 +1114,7 @@ internal class VoicePanel(
     private fun resumeListening(id: Int) {
         if (streamingReply || speechQueue.isNotEmpty()) return
         orb.listening(false)
-        if (!handsFree || proposedAction != null) return
+        if (!handsFree || proposedAction != null || proposedTasks != null) return
         handler.postDelayed({
             if (active && id == generation && handsFree && isShown && !isDeviceLocked(context)) listen()
         }, 220)
@@ -981,7 +1125,7 @@ internal class VoicePanel(
             !isShown || !hasMicrophone(context) || isDeviceLocked(context)) return
         val mic = runCatching { privateVoiceRecognizer(context) }.getOrNull() ?: return
         stopRecognizer = mic
-        val answerSpoken = frenchSpeechText(status.text.toString())
+        val answerSpoken = spokenAnswer
         mic.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (stopRecognizer === mic && id == generation) phase.text = "RÉPONSE · MICRO LOCAL"
