@@ -334,7 +334,8 @@ class ImageStudioActivity : Activity() {
             photoAvailable = answer?.available == true && answer.success
             photoInfo.text = if (photoAvailable)
                 "Moteur photo disponible · sujets simples : animaux, paysages, objets. Exemple : chat noir dans un jardin."
-                else PhotoGenerationClient.errorMessage(answer?.error ?: "photo_generation_not_configured")
+                else if (result.isFailure) "Vérification impossible. Vérifie la connexion et réessaie."
+                else PhotoGenerationClient.errorMessage(answer?.error)
         }
     }
 
