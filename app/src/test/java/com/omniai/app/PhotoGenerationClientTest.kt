@@ -33,6 +33,8 @@ class PhotoGenerationClientTest {
         val response = JSONObject().put("success", true).put("available", true)
             .put("images", JSONArray().put(image))
         assertEquals("aGVsbG8=", PhotoGenerationClient.decode(response, true).images.single().base64)
+        image.put("mime_type", "image/jpeg")
+        assertEquals("image/jpeg", PhotoGenerationClient.decode(response, true).images.single().mimeType)
         image.put("mime_type", "text/html")
         assertTrue(runCatching { PhotoGenerationClient.decode(response, true) }.isFailure)
     }

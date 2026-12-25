@@ -50,6 +50,14 @@ def main():
     tile = [s for s in services if 'com.omniai.app.OmniaiVoiceTile' in s]
     if len(tile) != 1 or 'android.permission.BIND_QUICK_SETTINGS_TILE' not in tile[0]:
         sys.exit("Voice tile must be protected by Android's system binding permission.")
+    for name, permission in {
+        "OmniaiVoiceService": "BIND_VOICE_INTERACTION",
+        "OmniaiVoiceSessionService": "BIND_VOICE_INTERACTION",
+        "OmniaiRecognitionBridge": "BIND_SPEECH_RECOGNITION_SERVICE",
+    }.items():
+        matches = [item for item in services if f'com.omniai.app.{name}"' in item]
+        if len(matches) != 1 or f'android.permission.{permission}' not in matches[0]:
+            sys.exit(f"Assistant service missing or unprotected: {name}")
     print(f"Verified {len(actual)} permissions in {package} and no sensitive service bindings.")
 
 

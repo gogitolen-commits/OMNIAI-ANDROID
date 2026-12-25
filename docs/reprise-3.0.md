@@ -14,11 +14,11 @@ La branche de la PR 7 a été reprise à 9e311f5, plus récent que 3403811. Les 
 | P2 | Vosk français pendant 5 min avec notification et arrêt au verrouillage. Dictée locale Android 12+, choix de cinq langues pour la conversation Qwen, changement automatique facultatif Android 14+ | Les langues et voix dépendent des modèles système. Les commandes et le réveil restent français. Vérifier micro, interruption, sélecteur Assistant et geste Accueil |
 | P3 | Routines, rappels par compte, cartes, pauses, minuteurs de 1 seconde à 24 h, alarmes, calendrier, brouillons | Android et les applications destinataires contrôlent la suite. Les notifications lues sont celles des rappels OMNIAI uniquement |
 | P4 | Vision Live Android 10+, OCR, questions locales, refus des réponses périmées, images, PDF, traduction | Tester refus, verrouillage, changement de fenêtre, écrans protégés et suppression des temporaires. L’analyse générative est sur demande et le filtre de confidentialité reste heuristique |
-| P5 | Studio, illustrations et appel authentifié à generate-photo v3, Cloudflare SDXL Lightning, un PNG par demande | Fournisseur non vérifié en conditions réelles. Compte confirmé et autorisé, secrets et offre gratuite configurés côté serveur requis. Sujets limités. Pas de génération par image de référence validée |
+| P5 | Studio, illustrations et appel authentifié à generate-photo v5, FLUX.1 Schnell sur sélection explicite et ancien adaptateur PNG, un résultat par demande | Fournisseur non vérifié en conditions réelles. Compte confirmé et autorisé, secrets et offre gratuite configurés côté serveur requis. Sujets limités. Pas de génération par image de référence validée |
 | P6 | Import, détourage de portrait, rotation, miroir, filtres, comparaison et retour sur la dernière retouche en mémoire | Les copies déjà enregistrées restent dans la bibliothèque. Pas de restauration générative ni de modification sémantique validée |
 | P7 et P8 | Studio Media3 et [serveur Wan](../server/media/README.md) ajoutés | Encodage matériel, modèles et rendus réels non vérifiés |
 | P9 et P10 | Historique et recherche locale par compte, mémoire facultative, préférences, interface vocale, galerie | Mode privé complet, export global et récupération des données à valider ou développer |
-| P11 | Auth, synchronisation et fonctions serveur existantes | Lecture PostgreSQL et migrations indisponible pendant cet audit. Ne pas déduire la validité des RLS des tests de contrat |
+| P11 | Auth, synchronisation et fonctions serveur existantes | Projet gratuit relancé. Migration omniai_initial_private_memory et 36 politiques avec référence à auth.uid() vérifiées sur 9 tables. Tests croisés avec deux comptes à refaire |
 | P12 et P13 | CI Android, APK de test, Pages sur main | Signature de production, installation, mise à jour sans perte, Play Protect, RAM, autonomie et distribution publique à valider |
 
 ## Reproduction
@@ -28,3 +28,7 @@ La CI exécute les tests Node des deux fonctions, les tests JVM, lint, les assem
 Le script scripts/verify_wake_model.py télécharge le modèle français 0.22 de 42 233 323 octets, contrôle son SHA-256 et teste les résultats finaux. Le run 51779254674 a reconnu 12 appels et rejeté 72 cas négatifs aux débits 115, 145 et 175. Ces exemples synthétiques ont servi au réglage de la grammaire. Ils ne constituent pas un échantillon indépendant. Vosk Python et Vosk Android sont des versions distinctes. Un son initial inconnu de 120 ms maximum peut être accepté devant le nom complet. Mesurer les faux réveils avec des voix humaines, du bruit et des conversations ordinaires avant diffusion.
 
 La validation du serveur utilise des réponses fournisseur contrôlées. Aucun test n’exige un achat ou une clé de fournisseur dans l’APK. L’URL du site reste https://gogitolen-commits.github.io/OMNIAI-ANDROID/.
+
+## Serveur multimédia
+
+Les fonctions media-studio et generate-photo déployées refusent les requêtes sans session avec HTTP 401. Le serveur de calcul GPU reste à fournir. Les tests du serveur FastAPI couvrent le refus sans jeton, l’absence des poids, l’isolation des tâches et l’annulation. FFmpeg extrait 25 images de 832 × 480 depuis un fichier MP4 de test synthétique de 1,6 seconde. Aucun de ces tests ne produit une vidéo par diffusion.

@@ -208,6 +208,7 @@ class MediaAiActivity : Activity() {
         val id = revision
         val png = mode in listOf("photo","image_edit")
         Thread({
+            var decoded: android.graphics.Bitmap? = null
             val file = runCatching {
                 val bytes = Base64.decode(response.getString("data"), Base64.DEFAULT)
                 require(bytes.size in 1..5000000)
@@ -218,6 +219,7 @@ class MediaAiActivity : Activity() {
                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeFile(path, bounds)
                             require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048)
+                            decoded = requireNotNull(BitmapFactory.decodeFile(path))
                         } else {
                             val reader = android.media.MediaMetadataRetriever()
                             try {
@@ -230,13 +232,14 @@ class MediaAiActivity : Activity() {
             }.getOrNull()
             main.post {
                 if (id != revision || isDeviceLocked(this) || cloud.owner != account) {
+                    decoded?.recycle()
                     file?.delete()
                     if (id == revision) stopJob("Session interrompue.")
                     return@post
                 }
                 if (file == null) return@post stopJob("Média invalide.")
                 if (png) {
-                    val bitmap = BitmapFactory.decodeFile(file.path)
+                    val bitmap = decoded
                     if (bitmap == null) { file.delete(); return@post stopJob("Image invalide.") }
                     image.setImageBitmap(bitmap)
                     image.visibility = View.VISIBLE

@@ -20,12 +20,12 @@ internal data class PhotoGenerationRequest(
 
 internal data class GeneratedPhoto(val base64: String, val mimeType: String) {
     fun bitmap(): Bitmap {
-        require(mimeType == "image/png" && base64.length in 1..4_000_000)
+        require(mimeType in setOf("image/png", "image/jpeg") && base64.length in 1..4_000_000)
         val bytes = Base64.decode(base64, Base64.NO_WRAP)
         require(bytes.size <= 3_000_000)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        require(bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048 && bounds.outMimeType == "image/png")
+        require(bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048 && bounds.outMimeType == mimeType)
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Image invalide.")
     }
 }
@@ -42,8 +42,8 @@ internal object PhotoGenerationClient {
         val images = (0 until list.length()).map {
             val image = list.getJSONObject(it)
             val data = image.getString("base64")
-            require(data.length in 1..4_000_000 && image.getString("mime_type") == "image/png")
-            GeneratedPhoto(data, "image/png")
+            require(data.length in 1..4_000_000 && image.getString("mime_type") in setOf("image/png", "image/jpeg"))
+            GeneratedPhoto(data, image.getString("mime_type"))
         }
         require(!success || (available && json.isNull("error")))
         require(json.optLong("latency_ms") >= 0)

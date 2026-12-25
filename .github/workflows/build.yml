@@ -49,6 +49,14 @@ jobs:
       - name: Tester la fonction Supabase
         run: node --test supabase/functions/*/*.test.mjs
 
+      - name: Contrôler le serveur de rendu sans télécharger les poids
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/studio"
+          "$RUNNER_TEMP/studio/bin/python" -m pip install 'fastapi==0.115.14' 'httpx==0.28.1' 'Pillow>=11.3'
+          "$RUNNER_TEMP/studio/bin/python" -m unittest discover -s server/media
+
       - name: Tester et compiler OMNIAI
         run: gradle --no-daemon -PomniaiArm64Only=true testDebugUnitTest lintDebug assembleDebug assembleRelease
 
@@ -85,14 +93,6 @@ jobs:
           cp "$apk" dist/OMNIAI-test-arm64.apk
           (cd dist && sha256sum OMNIAI-test-arm64.apk > SHA256SUMS)
 
-      - name: Publier l’APK de test ARM64
-        uses: actions/upload-artifact@v4
-        with:
-          name: OMNIAI-test-arm64
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Conserver les mesures standard
         uses: actions/upload-artifact@v4
         with:
@@ -104,3 +104,11 @@ jobs:
 
       - name: Compiler le moteur diffusion expérimental sans publication
         run: gradle --no-daemon -PomniaiArm64Only=true -PomniaiExperimentalStudio=true testDebugUnitTest assembleDebug
+
+      - name: Publier l’APK de test ARM64
+        uses: actions/upload-artifact@v4
+        with:
+          name: OMNIAI-test-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

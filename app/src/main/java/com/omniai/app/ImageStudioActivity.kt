@@ -366,6 +366,7 @@ class ImageStudioActivity : Activity() {
         listOf(photoPrompt, photoNegative, photoInfo, photoCheck, photoExamples, photoExclusions, localFallback).forEach {
             it.visibility = if (photo) View.VISIBLE else View.GONE
         }
+        formatChoice.isEnabled = true
         val formatLabels = if (photo) listOf("Carré · 768 × 768", "Paysage · 768 × 576", "Portrait · 576 × 768")
             else listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024")
         val selectedFormat = formatChoice.selectedItemPosition.coerceIn(0, 2)
@@ -398,6 +399,12 @@ class ImageStudioActivity : Activity() {
             if (!active || !photoMode() || cloud.owner != account) return@requestPhoto
             val answer = result.getOrNull()
             photoAvailable = answer?.available == true && answer.success
+            val flux = photoAvailable && answer?.provider == "flux-1-schnell"
+            if (flux) {
+                formatChoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("Format natif FLUX · exclusions indicatives"))
+                formatChoice.isEnabled = false
+            } else if (!formatChoice.isEnabled) updateEngineControls()
             photoInfo.text = if (photoAvailable)
                 "Moteur photo disponible · sujets simples : animaux, paysages, objets. Exemple : chat noir dans un jardin."
                 else if (result.isFailure) "Vérification impossible. Vérifie la connexion et réessaie."
@@ -455,7 +462,7 @@ class ImageStudioActivity : Activity() {
                         engineChoice.isEnabled = true
                         cancel.isEnabled = false
                         if (bitmap != null) {
-                            showImage(bitmap, "Photo IA · SDXL")
+                            showImage(bitmap, if (response?.provider == "flux-1-schnell") "Photo IA · FLUX" else "Photo IA · SDXL")
                             status.text = "Photo IA reçue. Vérifie le résultat avant de le partager."
                         } else {
                             status.text = if (response?.success == true) "Image reçue mais invalide."

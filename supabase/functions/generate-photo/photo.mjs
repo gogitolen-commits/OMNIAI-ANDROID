@@ -74,10 +74,12 @@ export async function handlePhoto(request, env, fetcher=fetch) {
   if(!body||typeof body!=="object"||Array.isArray(body)) return fail(400,"invalid_request");
   const account=env("PHOTO_CF_ACCOUNT_ID"), token=env("PHOTO_CF_TOKEN");
   const allowed=(env("PHOTO_ALLOWED_USERS")||"").split(",").map(s=>s.trim()).filter(Boolean);
-  const configured=env("PHOTO_ENABLED")==="true" && env("PHOTO_FREE_PLAN_CONFIRMED")==="true" &&
+  const provider=env("PHOTO_CF_MODEL");
+  const flux=provider==="flux-1-schnell";
+  const configured=(flux||provider==="sdxl-lightning") && env("PHOTO_ENABLED")==="true" && env("PHOTO_FREE_PLAN_CONFIRMED")==="true" &&
     /^[a-f0-9]{32}$/.test(account||"") && !!token && allowed.includes(user.id);
   if(!configured) return json(200,{error:"photo_generation_not_configured"},started);
-  if(body.action==="status") return json(200,{success:true,available:true,provider:"sdxl-lightning"},started);
+  if(body.action==="status") return json(200,{success:true,available:true,provider},started);
   if(body.action!== "generate") return fail(400,"invalid_request",true);
   const prompt=photoPrompt(body.prompt);
   if(!prompt) return fail(400,"photo_subject_not_supported",true);
@@ -90,18 +92,30 @@ export async function handlePhoto(request, env, fetcher=fetch) {
   if(seed!==undefined&&(!Number.isInteger(seed)||seed<0||seed>2147483647)) return fail(400,"invalid_seed",true);
   const steps=body.steps??4;
   if(![4,8].includes(steps)) return fail(400,"invalid_steps",true);
+  if(flux && format!=="square") return fail(400,"invalid_request",true);
   const [width,height]=sizes[format];
   // No caller-controlled URL, model, credentials, arbitrary instructions, or automatic retry.
   const input={prompt:"Photorealistic nature or still life photograph of "+prompt+", realistic lighting, detailed textures, photographic composition",
     negative_prompt:"people, human figure, nudity, violence, blood, text, watermark, illustration, cartoon, "+negatives[negative],
     width,height,num_steps:steps,...(seed===undefined?{}:{seed})};
+  const model=flux?"@cf/black-forest-labs/flux-1-schnell":MODEL;
+  const payload=flux?{prompt:input.prompt+". Avoid: "+input.negative_prompt,steps,...(seed===undefined?{}:{seed})}:input;
   try{
     if(request.signal.aborted) return fail(499,"photo_request_canceled",true);
-    const response=await fetcher("https://api.cloudflare.com/client/v4/accounts/"+account+"/ai/run/"+MODEL,
-      {method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"image/png"},
-        body:JSON.stringify(input),redirect:"error",signal:AbortSignal.any([request.signal,AbortSignal.timeout(60000)])});
+    const response=await fetcher("https://api.cloudflare.com/client/v4/accounts/"+account+"/ai/run/"+model,
+      {method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:flux?"application/json":"image/png"},
+        body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.any([request.signal,AbortSignal.timeout(60000)])});
     if(response.status===429||response.status===403) return fail(429,"photo_quota_unavailable",true);
     if(!response.ok) return fail(502,"photo_provider_unavailable",true);
+    if(flux) {
+      const result=JSON.parse(new TextDecoder().decode(await boundedBytes(response.body,4100000)));
+      const data=result?.result?.image;
+      if(result.success!==true||typeof data!=="string"||data.length>4000000) return fail(502,"photo_invalid_output",true);
+      const binary=atob(data);
+      if(binary.length<100||!binary.startsWith("\xff\xd8\xff")||!binary.endsWith("\xff\xd9"))
+        return fail(502,"photo_invalid_output",true);
+      return json(200,{success:true,available:true,images:[{base64:data,url:null,mime_type:"image/jpeg"}],provider},started);
+    }
     if(!(response.headers.get("content-type")||"").startsWith("image/png")) return fail(502,"photo_invalid_output",true);
     const bytes=await boundedBytes(response.body,3_000_000);
     if(!validPng(bytes)) return fail(502,"photo_invalid_output",true);

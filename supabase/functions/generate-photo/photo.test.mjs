@@ -4,7 +4,7 @@ import {handlePhoto,photoPrompt} from "./photo.mjs";
 
 const USER="00000000-0000-4000-8000-000000000001";
 const settings={SUPABASE_URL:"https://test.supabase.co",SUPABASE_ANON_KEY:"test-key",
-  PHOTO_ENABLED:"true",PHOTO_FREE_PLAN_CONFIRMED:"true",PHOTO_CF_ACCOUNT_ID:"a".repeat(32),
+  PHOTO_CF_MODEL:"sdxl-lightning",PHOTO_ENABLED:"true",PHOTO_FREE_PLAN_CONFIRMED:"true",PHOTO_CF_ACCOUNT_ID:"a".repeat(32),
   PHOTO_CF_TOKEN:"test-token",PHOTO_ALLOWED_USERS:USER};
 function call(body,overrides={},provider=()=>{throw Error("provider should not run");},auth=true,user=USER){
   const env={...settings,...overrides};
@@ -61,4 +61,15 @@ test("rejects a truncated image and invalid parameter types",async()=>{
   const res=await call({action:"generate",prompt:"chat"},{},()=>new Response(new Uint8Array(32),{headers:{"content-type":"image/png"}}));
   assert.equal((await res.json()).error,"photo_invalid_output");
   assert.equal((await call({action:"generate",prompt:"chat",format:["square"]})).status,400);
+});
+
+test("FLUX is opt-in and rejects disguised JSON errors",async()=>{
+  const data={action:"generate",prompt:"chat"};
+  assert.equal((await (await call(data,{PHOTO_CF_MODEL:""})).json()).available,false);
+  const res=await call(data,{PHOTO_CF_MODEL:"flux-1-schnell"},(url,options)=>{
+    assert.ok(url.endsWith("/@cf/black-forest-labs/flux-1-schnell"));
+    assert.equal(JSON.parse(options.body).steps,4);
+    return Response.json({success:false,result:{image:"abcd"}});
+  });
+  assert.equal((await res.json()).error,"photo_invalid_output");
 });
