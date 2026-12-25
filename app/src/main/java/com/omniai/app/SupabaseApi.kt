@@ -81,6 +81,9 @@ internal class SupabaseApi {
     fun assistant(token: String, prompt: JSONObject, operation: AssistantOperation): AssistantAnswer =
         AssistantAnswer.decode(JSONObject(call("/functions/v1/omniai-assistant", "POST", prompt, token, operation = operation)))
 
+    fun media(token: String, body: JSONObject, task: AssistantOperation) =
+        JSONObject(call("/functions/v1/media-studio", "POST", body, token, operation = task))
+
     fun photo(token: String, body: JSONObject, operation: AssistantOperation): PhotoGenerationResponse {
         val headers = mapOf("apikey" to PUBLISHABLE_KEY, "Authorization" to "Bearer $token")
         val response = request(URL(BASE + "/functions/v1/generate-photo"), "POST", body, headers,

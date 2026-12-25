@@ -870,6 +870,12 @@ class MainActivity : Activity() {
         if (sending) return
         chatFeedback = null
         if (owner != chat.owner || (preferServer && !allowCloudReplies())) return
+        mediaMode(message)?.let { mode ->
+            appendReply(chat, "Vérifie la consigne et la disponibilité du moteur dans le Studio.")
+            render(bottom = true)
+            startActivity(mediaIntent(this, mode, message))
+            return
+        }
         imageCreationRequest(message)?.let { request ->
             appendReply(chat, imageCreationReply(request))
             render(bottom = true)

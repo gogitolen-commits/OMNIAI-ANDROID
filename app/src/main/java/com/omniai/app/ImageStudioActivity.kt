@@ -225,6 +225,10 @@ class ImageStudioActivity : Activity() {
         label("OMNIAI · Studio images", 25f)
         label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
         button("Retour à OMNIAI") { finish() }
+        button("Studio IA · vidéo, photo et retouche") {
+            if (operation == null && !segmenting) startActivity(mediaIntent(this, "text_video", ""))
+        }
+        button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
         engineChoice = spinner("Moteur", engines.map { it.label })
         photoInfo = label("Photo : moteur distant à vérifier. Décris un animal, un paysage ou un objet (ex. chat noir, montagne, fleurs).")
         fun photoField(hintText: String, max: Int) = android.widget.EditText(this).apply {

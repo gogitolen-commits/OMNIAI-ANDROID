@@ -146,6 +146,16 @@ internal class CloudRepository(private val context: Context) {
         }
     }
 
+    fun requestMedia(account: String, body: JSONObject, task: AssistantOperation,
+                     result: (Result<JSONObject>) -> Unit) {
+        execute(result) {
+            check(!task.canceled && !signingOut)
+            val active = activeSession(checkNotNull(session?.takeIf { it.userId == account }))
+            check(!task.canceled && session?.userId == account && !signingOut)
+            api.media(active.access, body, task)
+        }
+    }
+
     fun requestPhoto(account: String, body: JSONObject, operation: AssistantOperation,
                      result: (Result<PhotoGenerationResponse>) -> Unit) {
         execute(result) {

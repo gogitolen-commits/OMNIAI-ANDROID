@@ -59,6 +59,8 @@
         <activity android:name=".DraftActivity" android:exported="false" />
         <activity android:name=".VoiceToolActivity" android:exported="false" android:theme="@style/VoiceToolTheme" />
         <activity android:name=".ScreenImageActivity" android:exported="false" />
+        <activity android:name=".MediaAiActivity" android:exported="false" />
+        <activity android:name=".ClipActivity" android:exported="false" />
         <activity android:name=".ImageStudioActivity" android:exported="false" />
         <activity android:name=".LiveVisionConsentActivity" android:exported="false" />
         <service android:name=".LiveVisionService" android:exported="false" android:foregroundServiceType="mediaProjection" />

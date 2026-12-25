@@ -30,7 +30,7 @@ import android.widget.TextView
 
 internal class VoicePanel(
     source: Context,
-    launch: (Intent) -> Unit,
+    private val launch: (Intent) -> Unit,
     private val close: () -> Unit,
     private val askForMic: () -> Unit,
     private val screenQuestion: ((String, (String) -> Unit) -> Boolean)? = null,
@@ -639,6 +639,12 @@ internal class VoicePanel(
         if (LiveScreenState.running && normalized in setOf("arrete le partage", "arrete vision live", "stop vision live", "arrete le partage d ecran")) {
             context.stopService(Intent(context, LiveVisionService::class.java))
             speak("Partage d’écran arrêté.")
+            return
+        }
+        mediaMode(phrase)?.let { mode ->
+            pauseForMedia()
+            runCatching { launch(mediaIntent(context, mode, phrase)) }
+                .onFailure { status.text = "Studio indisponible." }
             return
         }
         imageCreationRequest(phrase)?.let { request ->
