@@ -358,7 +358,28 @@ class MainActivity : Activity() {
             label("Toutes les conversations", large = true)
             button("Nouvelle conversation", primary = true) { openConversation() }
             if (conversations.isEmpty()) label("Aucune conversation.")
-            else conversations.forEach { conversationRow(it) }
+            else {
+                val query = field("Rechercher dans les titres et messages", maxLength = 100)
+                val account = owner
+                val last = db.list(account, CloudTable.MESSAGES)
+                    .groupBy { it.data.optString("conversation_id") }
+                val rows = mutableListOf<Pair<LocalRow, View>>()
+                val empty = label("Aucun résultat.").apply { visibility = View.GONE }
+                button("Rechercher") {
+                    if (owner != account) return@button
+                    val term = VoiceCommands.normalize(query.text.toString())
+                    for ((row, view) in rows) {
+                        val match = term.isBlank() || VoiceCommands.normalize(row.data.optString("title")).contains(term) ||
+                            last[row.id].orEmpty().any { VoiceCommands.normalize(it.data.optString("content")).contains(term) }
+                        view.visibility = if (match) View.VISIBLE else View.GONE
+                    }
+                    empty.visibility = if (rows.none { it.second.visibility == View.VISIBLE }) View.VISIBLE else View.GONE
+                }
+                for (row in conversations) {
+                    conversationRow(row, last[row.id]?.firstOrNull()?.data?.optString("content"))
+                    rows.add(row to panel.getChildAt(panel.childCount - 1))
+                }
+            }
             return
         }
         label("Que puis-je faire pour toi ?", large = true)
@@ -373,8 +394,8 @@ class MainActivity : Activity() {
         else conversations.take(3).forEach { conversationRow(it) }
     }
 
-    private fun conversationRow(row: LocalRow) {
-        val preview = messages(row.owner, row.id).lastOrNull()?.data?.optString("content")
+    private fun conversationRow(row: LocalRow, preview: String? =
+        messages(row.owner, row.id).lastOrNull()?.data?.optString("content")) {
         rowButton(row.data.getString("title"), Icon.CHAT, preview) {
             clearConversation()
             conversation = row.id

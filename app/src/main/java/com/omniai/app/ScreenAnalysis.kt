@@ -163,6 +163,8 @@ internal fun requestedTranslation(question: String): String? {
         normalized.endsWith("anglais") -> TranslateLanguage.ENGLISH
         normalized.endsWith("espagnol") -> TranslateLanguage.SPANISH
         normalized.endsWith("allemand") -> TranslateLanguage.GERMAN
+        normalized.endsWith("portugais") -> TranslateLanguage.PORTUGUESE
+        normalized.endsWith("arabe") -> TranslateLanguage.ARABIC
         normalized.endsWith("italien") -> TranslateLanguage.ITALIAN
         else -> TranslateLanguage.FRENCH
     }

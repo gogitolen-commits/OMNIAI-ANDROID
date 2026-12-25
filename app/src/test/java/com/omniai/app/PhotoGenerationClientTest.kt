@@ -36,4 +36,10 @@ class PhotoGenerationClientTest {
         image.put("mime_type", "text/html")
         assertTrue(runCatching { PhotoGenerationClient.decode(response, true) }.isFailure)
     }
+    @Test fun inconsistentStatusIsNotReady() {
+        val json = JSONObject().put("success",true).put("available",false).put("images",JSONArray())
+        assertTrue(runCatching { PhotoGenerationClient.decode(json,false) }.isFailure)
+        json.put("available",true).put("error","invalid_request")
+        assertTrue(runCatching { PhotoGenerationClient.decode(json,false) }.isFailure)
+    }
 }

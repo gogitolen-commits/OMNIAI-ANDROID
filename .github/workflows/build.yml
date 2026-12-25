@@ -73,8 +73,15 @@ jobs:
           grep -Fx 'lib/arm64-v8a/libvosk.so' apk-files.txt
           grep -Fx 'lib/arm64-v8a/libjnidispatch.so' apk-files.txt
           mkdir -p dist
-          cp -r app/build/test-results/testDebugUnitTest dist/tests
-          cp app/build/reports/lint-results-debug.xml dist/
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          suites = [ET.parse(f).getroot() for f in glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")]
+          assert suites
+          counts = {key: sum(int(s.get(key,0)) for s in suites) for key in ("tests","failures","errors","skipped")}
+          warnings = len(ET.parse("app/build/reports/lint-results-debug.xml").findall(".//issue[@severity='Warning']"))
+          print(f"::notice::JUnit {counts}, lint warnings {warnings}")
+          PY
+          stat -c '::notice::APK %s bytes' "$apk"
           cp "$apk" dist/OMNIAI-test-arm64.apk
           (cd dist && sha256sum OMNIAI-test-arm64.apk > SHA256SUMS)
 
@@ -84,6 +91,15 @@ jobs:
           name: OMNIAI-test-arm64
           path: dist/
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Conserver les mesures standard
+        uses: actions/upload-artifact@v4
+        with:
+          name: OMNIAI-validation
+          path: |
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/lint-results-debug.xml
           retention-days: 14
 
       - name: Compiler le moteur diffusion expérimental sans publication

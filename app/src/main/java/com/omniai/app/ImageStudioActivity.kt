@@ -165,6 +165,9 @@ private fun renderArt(scene: ArtScene, width: Int, height: Int): Bitmap {
 class ImageStudioActivity : Activity() {
     private var operation: AssistantOperation? = null
     private var generation = 0
+    private data class Revision(val bitmap: Bitmap, val title: String, val id: String?)
+    private var previousEdit: Revision? = null
+    private var nextEdit: Revision? = null
     private var image: Bitmap? = null
     private lateinit var preview: ImageView
     private lateinit var status: TextView
@@ -270,6 +273,22 @@ class ImageStudioActivity : Activity() {
         }
         column.addView(preview, -1, -2)
         button("Modifier : rotation, miroir, couleurs") { editImage() }
+        button("Comparer avec la version précédente") {
+            val before = previousEdit ?: return@button
+            if (operation != null || segmenting) return@button
+            val pair = LinearLayout(this).apply {
+                for (item in listOf(before.bitmap, image)) {
+                    addView(ImageView(this@ImageStudioActivity).apply {
+                        setImageBitmap(item)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }, LinearLayout.LayoutParams(0, (resources.displayMetrics.heightPixels / 3), 1f))
+                }
+            }
+            AlertDialog.Builder(this).setTitle("Avant  /  Après").setView(pair)
+                .setPositiveButton("Fermer", null).show()
+        }
+        button("Annuler la dernière retouche") { swapEdit(false) }
+        button("Rétablir la retouche") { swapEdit(true) }
         button("Détourage IA · arrière-plan de portrait") { cutoutPortrait() }
         button("Ajouter aux favoris / retirer") { toggleFavorite() }
         button("Partager l’image") { shareArt() }
@@ -539,7 +558,22 @@ class ImageStudioActivity : Activity() {
         save.isEnabled = image != null
     }
 
-    private fun showImage(bitmap: Bitmap, title: String, id: String? = null) {
+    private fun swapEdit(redo: Boolean) {
+        if (operation != null || segmenting) return
+        val target = if (redo) nextEdit else previousEdit
+        if (target == null) {
+            status.text = "Aucune retouche disponible."
+            return
+        }
+        val current = Revision(image ?: return, currentTitle, currentId)
+        showImage(target.bitmap, target.title, target.id)
+        if (redo) previousEdit = current else nextEdit = current
+        status.text = "Aperçu modifié. Les versions enregistrées restent dans la bibliothèque."
+    }
+
+    private fun showImage(bitmap: Bitmap, title: String, id: String? = null, edit: Boolean = false) {
+        previousEdit = if (edit) image?.let { Revision(it, currentTitle, currentId) } else null
+        nextEdit = null
         currentId = id
         currentTitle = title
         image = bitmap
@@ -587,6 +621,8 @@ class ImageStudioActivity : Activity() {
                                 if (file.delete()) {
                                     favoritePrefs.edit().remove("title_$id").remove("favorite_$id").apply()
                                     if (currentId == id) currentId = null
+                                    if (previousEdit?.id == id) previousEdit = null
+                                    if (nextEdit?.id == id) nextEdit = null
                                     status.text = "Image retirée de la bibliothèque."
                                 } else status.text = "Suppression impossible."
                             }.show()
@@ -636,7 +672,7 @@ class ImageStudioActivity : Activity() {
                         generate.isEnabled = true
                         cancel.isEnabled = false
                         result.onSuccess {
-                            showImage(it, "Détourage · $currentTitle")
+                            showImage(it, "Détourage · $currentTitle", edit = true)
                             status.text = if (storeCurrent()) "Détourage enregistré ; original conservé." else "Détourage créé ; bibliothèque indisponible."
                         }.onFailure {
                             status.text = "Détourage impossible. Essaie un portrait net avec une personne visible."
@@ -665,7 +701,7 @@ class ImageStudioActivity : Activity() {
                     }
                 }
                 result.onSuccess {
-                    showImage(it, "Retouche · $currentTitle")
+                    showImage(it, "Retouche · $currentTitle", edit = true)
                     status.text = if (storeCurrent()) "Retouche enregistrée ; original conservé." else "Retouche créée ; bibliothèque indisponible."
                 }.onFailure { status.text = "Retouche impossible." }
             }.show()

@@ -28,6 +28,8 @@ internal fun localAiPrompt(message: String, turns: List<LocalAiTurn>, memories: 
     val responseLanguage = when (language) {
         "en" -> "English"
         "es" -> "Spanish"
+        "pt" -> "Portuguese"
+        "ar" -> "Arabic"
         else -> "French"
     }
     val rules = if (responseLanguage == "French") {

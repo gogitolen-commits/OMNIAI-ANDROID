@@ -2,6 +2,10 @@
 
 OMNIAI réunit l’assistant vocal Android, les raccourcis système, l’analyse locale et les conversations Supabase. Le projet conserve le paquet `com.omniai.app`.
 
+## 3.0.0-preview.6 · PR 7
+
+[Audit des neuf branches, fonctions disponibles dans le code et tests restant sur appareil](docs/reprise-3.0.md).
+
 ## Version 2.6.0 — préversion
 
 Le panneau vocal est l'accueil. Cette version ajoute un moteur texte résident à durée limitée, les réponses vocales progressives, la synthèse de sources publiques et une analyse visuelle sur demande de l'image récente de Vision Live. Les outils Android, le studio, les comptes et Supabase sont conservés. [Tests, provenance et limites réelles](docs/OMNIAI-2.6-validation.md).

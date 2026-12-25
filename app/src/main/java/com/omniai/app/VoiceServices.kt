@@ -611,12 +611,26 @@ internal fun hasMicrophone(context: Context) =
 internal fun isDeviceLocked(context: Context) =
     context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
-internal fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+internal val voiceLocales = linkedMapOf("fr-FR" to "Français", "en-US" to "English",
+    "es-ES" to "Español", "pt-BR" to "Português", "ar-SA" to "العربية")
+
+internal fun supportedVoiceTag(tag: String?): String? = voiceLocales.keys.firstOrNull {
+    it.substringBefore('-') == tag?.substringBefore('-')?.lowercase(java.util.Locale.ROOT)
+}
+
+internal fun recognitionIntent(tag: String = "fr-FR", automatic: Boolean = false) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+    .apply {
+        if (automatic && Build.VERSION.SDK_INT >= 34) {
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+            putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, ArrayList(voiceLocales.keys))
+        }
+    }
 
 internal fun privateVoiceRecognizer(context: Context): SpeechRecognizer? =
     if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

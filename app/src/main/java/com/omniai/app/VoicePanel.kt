@@ -54,6 +54,9 @@ internal class VoicePanel(
     private var currentRecognizer: SpeechRecognizer? = null
     private var speech: TextToSpeech? = null
     private val voicePrefs = context.getSharedPreferences("omniai_local_voice", Context.MODE_PRIVATE)
+    private var voiceTag = supportedVoiceTag(voicePrefs.getString("locale", null)) ?: "fr-FR"
+    private var automaticVoice = Build.VERSION.SDK_INT >= 34 && voicePrefs.getBoolean("auto", false)
+    private val voiceLanguage get() = voiceTag.substringBefore('-')
     private var speechRate = safeVoiceRate(voicePrefs.getFloat("rate", 1.0f))
     private var spokenAnswer = ""
     private var speechReady = false
@@ -179,6 +182,7 @@ internal class VoicePanel(
             addView(title, -1, -2)
             addView(phase, -1, -2)
             if (voiceHome) {
+                addView(button("Langue du vocal", Palette.elevated, Palette.text) { chooseVoiceLanguage() }, -1, dp(48))
                 addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
                 addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
                     pauseForMedia()
@@ -457,6 +461,16 @@ internal class VoicePanel(
         utterance.text = ""
         orb.listening(true)
         recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onLanguageDetection(results: Bundle) {
+                if (Build.VERSION.SDK_INT < 34 || !automaticVoice || wake || !active ||
+                    generation != id || currentRecognizer !== recognizer) return
+                if (results.getInt(SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL) <
+                    SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_CONFIDENT) return
+                supportedVoiceTag(results.getString(SpeechRecognizer.DETECTED_LANGUAGE))?.let {
+                    voiceTag = it
+                    speechUnavailable = false
+                }
+            }
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) {
@@ -537,7 +551,7 @@ internal class VoicePanel(
                 endWake("Écoute arrêtée. Touche Micro pour reprendre.")
             }
         }, 25_000L)
-        val started = runCatching { recognizer.startListening(recognitionIntent()) }.isSuccess
+        val started = runCatching { recognizer.startListening(if (wake) recognitionIntent() else recognitionIntent(voiceTag, automaticVoice)) }.isSuccess
         if (!started) {
             releaseRecognizer()
             orb.listening(false)
@@ -667,7 +681,7 @@ internal class VoicePanel(
                     if (result.isSuccess) LiveScreenState.remember(liveId, phrase, answer)
                     speak(answer)
                 }
-                localGeneration?.let(LiveScreenState::trackAnalysis)
+                localGeneration?.let { trackLive(it, id) }
                 return
             }
         }
@@ -689,7 +703,7 @@ internal class VoicePanel(
                     }
                     speak(result.getOrElse { "Je peux lire le texte visible, mais l’analyse IA est indisponible." })
                 }
-                localGeneration?.let(LiveScreenState::trackAnalysis)
+                localGeneration?.let { trackLive(it, id) }
             } else speak("Texte détecté sur l’écran : " + current)
             return
         }
@@ -739,12 +753,12 @@ internal class VoicePanel(
         }
         if (screen == true) return
         val commands = early
-        val quickReply = fastVoiceReply(phrase)
+        val quickReply = if (voiceLanguage == "fr") fastVoiceReply(phrase) else null
         if (commands != null) runCommands(commands, id)
         else if (quickReply != null) speak(quickReply)
         else if (app.localAi.canGenerate) interpretNaturally(phrase, id)
         else {
-            val simple = localAssistantReply(phrase, emptyList(), "fr")
+            val simple = localAssistantReply(phrase, emptyList(), voiceLanguage)
             status.text = simple ?: VoiceActionRunner.examples
             speak(simple ?: "Pour les demandes générales, tu peux installer l’IA locale dans OMNIAI.")
         }
@@ -808,7 +822,7 @@ internal class VoicePanel(
             }
             if (command is VoiceCommand.Pause) {
                 handler.postDelayed({
-                    if (active && generation == id && !isDeviceLocked(context)) {
+                    if (active && generation == id && cloud.owner == actionOwner && isShown && !isDeviceLocked(context)) {
                         if (next < actions.size) advance(next) else speak("Pause terminée.")
                     }
                 }, command.seconds * 1000L)
@@ -963,7 +977,7 @@ internal class VoicePanel(
         streamingReply = true
         sentenceStream.clear()
         speechQueue.clear()
-        localGeneration = app.localAi.generateStreaming(localAiPrompt(phrase, voiceTurns.toList(), memories, "fr"), voiceTokenBudget(phrase), { partial ->
+        localGeneration = app.localAi.generateStreaming(localAiPrompt(phrase, voiceTurns.toList(), memories, voiceLanguage), voiceTokenBudget(phrase), { partial ->
             if (active && generation == id && !isDeviceLocked(context)) {
                 streamDisplay = partial
                 speechQueue.addAll(sentenceStream.take(partial))
@@ -1022,11 +1036,26 @@ internal class VoicePanel(
         old.destroy()
     }
 
+    private fun chooseVoiceLanguage() {
+        pauseForMedia()
+        active = true
+        val options = voiceLocales.values.toMutableList()
+        if (Build.VERSION.SDK_INT >= 34) options.add("Automatique · selon le moteur local")
+        android.app.AlertDialog.Builder(context).setTitle("Conversation locale · commandes en français")
+            .setItems(options.toTypedArray()) { _, index ->
+                automaticVoice = index == voiceLocales.size
+                if (!automaticVoice) voiceTag = voiceLocales.keys.elementAt(index)
+                voicePrefs.edit().putBoolean("auto", automaticVoice).putString("locale", voiceTag).apply()
+                speechUnavailable = false
+                status.text = options[index] + " · Touche Micro pour reprendre."
+            }.setNegativeButton("Annuler", null).show()
+    }
+
     private fun chooseSpeechRate() {
         pauseForMedia()
         active = true
         val rates = floatArrayOf(0.85f, 1.0f, 1.15f)
-        android.app.AlertDialog.Builder(context).setTitle("Débit de la voix française locale")
+        android.app.AlertDialog.Builder(context).setTitle("Débit de la voix locale")
             .setSingleChoiceItems(arrayOf("Lent", "Normal", "Rapide"), rates.indices.firstOrNull { rates[it] == speechRate } ?: 1) { dialog, index ->
                 speechRate = safeVoiceRate(rates[index])
                 voicePrefs.edit().putFloat("rate", speechRate).apply()
@@ -1081,7 +1110,7 @@ internal class VoicePanel(
         val engine = speech ?: return
         val set = runCatching {
             val voice = engine.voices.orEmpty().filter {
-                it.locale.language == "fr" && !it.isNetworkConnectionRequired &&
+                it.locale.language == voiceLanguage && !it.isNetworkConnectionRequired &&
                     !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
             }.maxWithOrNull(compareBy<android.speech.tts.Voice> { it.quality }.thenByDescending { it.latency })
             voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS
@@ -1089,12 +1118,12 @@ internal class VoicePanel(
         if (!set) {
             speechUnavailable = true
             speechQueue.clear()
-            phase.text = "RÉPONSE ÉCRITE · VOIX FRANÇAISE LOCALE ABSENTE"
+            phase.text = "RÉPONSE ÉCRITE · VOIX LOCALE ABSENTE · $voiceTag"
             return resumeListening(id)
         }
         engine.setSpeechRate(speechRate)
         speechId = "omniai-$id-${++speechSequence}"
-        spokenAnswer = frenchSpeechText(message).take(TextToSpeech.getMaxSpeechInputLength())
+        spokenAnswer = (if (voiceLanguage == "fr") frenchSpeechText(message) else message).take(TextToSpeech.getMaxSpeechInputLength())
         speaking = engine.speak(spokenAnswer,
             TextToSpeech.QUEUE_FLUSH, null, speechId) == TextToSpeech.SUCCESS
         if (!speaking) {
@@ -1191,7 +1220,21 @@ internal class VoicePanel(
                 if (final && !next.isNullOrBlank()) execute(next) else resumeListening(generation)
             }
         })
-        runCatching { mic.startListening(recognitionIntent()) }.onFailure { stopInterruption() }
+        runCatching { mic.startListening(recognitionIntent(voiceTag)) }.onFailure { stopInterruption() }
+    }
+
+    private fun trackLive(task: AssistantOperation, id: Int) {
+        LiveScreenState.trackAnalysis(task)
+        fun checkSession() {
+            if (!active || id != generation || localGeneration !== task) return
+            if (task.canceled || !LiveScreenState.running || isDeviceLocked(context)) {
+                task.cancel()
+                localGeneration = null
+                phase.text = "ANALYSE ARRÊTÉE"
+                status.text = "Partage interrompu ou écran indisponible."
+            } else handler.postDelayed({ checkSession() }, 500)
+        }
+        handler.postDelayed({ checkSession() }, 500)
     }
 
     private fun stopInterruption() {
