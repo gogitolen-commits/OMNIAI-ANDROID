@@ -98,3 +98,26 @@ internal object WakeModel {
 internal fun isWakeTrialPhrase(text: String): Boolean =
     VoiceCommands.normalize(text) in setOf("omniai", "omni ai", "omni a i", "hey omniai", "hey omni ai",
         "hey omni a i", "he omniai", "he omni ai", "he omni a i")
+
+// Repeated standalone "omni" weights the incomplete name against forced completions.
+internal const val WAKE_GRAMMAR = """["omni ai", "hé omni ai", "hey omni ai", "je parle", "non omni ai", "stop omni ai", "désactive omni ai", "omni air", "ouvre chrome", "[unk]", "omni", "hé omni", "bonne nuit", "somme", "lier", "un homme nie", "oh mais aïe", "omni aïe", "omni", "omni", "omni", "omni", "omni", "omni", "omni", "omni"]"""
+internal const val NAME_CONFIDENCE = 0.64
+internal const val PREFIX_LIMIT = 0.12
+internal const val SHORT_CALL_CONFIDENCE = 0.45
+
+internal fun acceptsWakeResult(result: org.json.JSONObject): Boolean = runCatching {
+    val text = result.getString("text")
+    val words = result.getJSONArray("result")
+    if (words.length() !in 2..3) return false
+    val tokens = (0 until words.length()).map { words.getJSONObject(it) }
+    if (tokens.joinToString(" ") { it.getString("word") } != text) return false
+    val prefix = tokens.first()
+    val short = text in setOf("[unk] omni ai", "[unk] omni aïe") &&
+        prefix.getDouble("end") - prefix.getDouble("start") in 0.001..PREFIX_LIMIT
+    if (!short && !isWakeTrialPhrase(text.replaceSuffixForWake())) return false
+    val name = tokens.takeLast(2)
+    name.first().getDouble("conf") in NAME_CONFIDENCE..1.0 &&
+        name.last().getDouble("conf") in (if (short) SHORT_CALL_CONFIDENCE else NAME_CONFIDENCE)..1.0
+}.getOrDefault(false)
+
+private fun String.replaceSuffixForWake() = if (endsWith(" aïe")) removeSuffix(" aïe") + " ai" else this

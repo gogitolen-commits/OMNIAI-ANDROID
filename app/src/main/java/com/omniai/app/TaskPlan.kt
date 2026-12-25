@@ -45,7 +45,7 @@ internal object TaskPlan {
                 is VoiceCommand.Pause -> TaskStep.Pause(action.seconds)
                 is VoiceCommand.Volume, is VoiceCommand.Reminder -> TaskStep.Android(action)
                 is VoiceCommand.Open, is VoiceCommand.Settings, is VoiceCommand.Draft,
-                is VoiceCommand.CalendarDraft, is VoiceCommand.MapSearch -> if (index == parts.lastIndex) TaskStep.Android(action) else return null
+                is VoiceCommand.Timer, is VoiceCommand.CalendarDraft, is VoiceCommand.MapSearch -> if (index == parts.lastIndex) TaskStep.Android(action) else return null
                 else -> return null
             }
         }
@@ -58,6 +58,7 @@ internal object TaskPlan {
         is TaskStep.Research -> "Rechercher sur Internet : " + step.topic
         is TaskStep.Pause -> "Attendre ${step.seconds} secondes"
         is TaskStep.Android -> when (val command = step.command) {
+            is VoiceCommand.Timer -> "Minuteur de ${command.seconds} secondes"
             is VoiceCommand.Pause -> "Attendre ${command.seconds} secondes"
             is VoiceCommand.MapSearch -> "Ouvrir la carte : " + command.place
             is VoiceCommand.Reminder -> "Enregistrer un rappel : " + command.title +

@@ -39,8 +39,7 @@ test("status never calls image provider",async()=>{
   assert.equal(json.success,true);assert.equal(json.available,true);assert.deepEqual(json.images,[]);
 });
 test("provider PNG is mapped to the contract; response is mocked",async()=>{
-  const bytes=new Uint8Array(32);bytes.set([137,80,78,71,13,10,26,10]);
-  const v=new DataView(bytes.buffer);v.setUint32(16,576);v.setUint32(20,768);
+  const bytes=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC","base64");
   const res=await call({action:"generate",prompt:"chat",format:"portrait",seed:7},{},(url,opts)=>{
     assert.match(url,/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\//);
     const input=JSON.parse(opts.body);
@@ -56,4 +55,10 @@ test("provider refusal, quota and invalid output are not fake successes",async()
     const res=await call({action:"generate",prompt:"chat"},{},()=>new Response("not an image",{status}));
     const json=await res.json();assert.equal(json.success,false);assert.equal(json.error,expected);assert.deepEqual(json.images,[]);
   }
+});
+
+test("rejects a truncated image and invalid parameter types",async()=>{
+  const res=await call({action:"generate",prompt:"chat"},{},()=>new Response(new Uint8Array(32),{headers:{"content-type":"image/png"}}));
+  assert.equal((await res.json()).error,"photo_invalid_output");
+  assert.equal((await call({action:"generate",prompt:"chat",format:["square"]})).status,400);
 });

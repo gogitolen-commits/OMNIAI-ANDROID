@@ -659,6 +659,10 @@ internal class VoicePanel(
                 localGeneration = app.localAi.lookTemporary(file, visionQuestion(phrase, liveContext), cachedOcr = snapshot.text) { result ->
                     if (!active || generation != id || !LiveScreenState.running || isDeviceLocked(context)) return@lookTemporary
                     localGeneration = null
+                    if (LiveScreenState.frameId() != liveId) {
+                        speak("L’écran a changé. Repose ta question sur l’écran souhaité.")
+                        return@lookTemporary
+                    }
                     val answer = result.getOrElse { it.message ?: "L’analyse visuelle est indisponible." }
                     if (result.isSuccess) LiveScreenState.remember(liveId, phrase, answer)
                     speak(answer)
@@ -679,8 +683,13 @@ internal class VoicePanel(
                 localGeneration = app.localAi.generateFast(screenAnalysisPrompt(phrase, "Écran partagé", current), 112) { result ->
                     if (!active || id != generation || isDeviceLocked(context) || !LiveScreenState.running) return@generateFast
                     localGeneration = null
+                    if (liveId == null || LiveScreenState.frameId() != liveId) {
+                        speak("L’écran a changé. Repose ta question sur l’écran souhaité.")
+                        return@generateFast
+                    }
                     speak(result.getOrElse { "Je peux lire le texte visible, mais l’analyse IA est indisponible." })
                 }
+                localGeneration?.let(LiveScreenState::trackAnalysis)
             } else speak("Texte détecté sur l’écran : " + current)
             return
         }

@@ -18,4 +18,11 @@ class TaskPlanAndroidTest {
         assertTrue((steps.last() as TaskStep.Android).command is VoiceCommand.MapSearch)
         assertNull(TaskPlan.parse("enchaîne : cherche Libreville sur la carte puis calcule 2+3"))
     }
+    @Test fun timerIsBoundedAndHandsOffOnlyAtEnd() {
+        assertEquals(VoiceCommand.Timer(300), VoiceCommands.parse("Lance un minuteur de 5 minutes")?.single())
+        assertNull(VoiceCommands.parse("minuteur 0 seconde"))
+        assertNull(VoiceCommands.parse("minuteur 25 heures"))
+        assertNull(TaskPlan.parse("enchaîne : minuteur 5 minutes puis ouvre Chrome"))
+        assertNotNull(TaskPlan.parse("enchaîne : calcule 2+3 puis minuteur 5 minutes"))
+    }
 }

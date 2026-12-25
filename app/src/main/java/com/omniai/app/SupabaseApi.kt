@@ -87,7 +87,7 @@ internal class SupabaseApi {
             operation, readTimeoutMs = 75_000)
         val json = runCatching { JSONObject(response.text) }.getOrNull()
             ?: throw HttpFailure(response.status)
-        if (!json.has("success")) throw HttpFailure(response.status)
+        if (!json.has("success") || (response.status !in 200..299 && json.optBoolean("success"))) throw HttpFailure(response.status)
         return PhotoGenerationClient.decode(json, body.optString("action") == "generate")
     }
 

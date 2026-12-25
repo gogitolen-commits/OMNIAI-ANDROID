@@ -153,7 +153,7 @@ internal class CloudRepository(private val context: Context) {
             val current = session?.takeIf { it.userId == account && !signingOut }
                 ?: error("Connecte-toi à ton compte OMNIAI.")
             val active = activeSession(current)
-            check(!operation.canceled)
+            check(!operation.canceled && session?.userId == account && !signingOut)
             api.photo(active.access, body, operation)
         }
     }

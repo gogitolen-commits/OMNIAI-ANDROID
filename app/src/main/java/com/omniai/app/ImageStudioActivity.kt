@@ -419,25 +419,36 @@ class ImageStudioActivity : Activity() {
                 status.text = "Génération photo en cours…"
                 cloud.requestPhoto(account, payload, task) { result ->
                     if (!active || token != generation || operation !== task || task.canceled) return@requestPhoto
-                    operation = null
-                    generate.isEnabled = true
-                    engineChoice.isEnabled = true
-                    cancel.isEnabled = false
-                    if (cloud.owner != account) {
-                        status.text = "Compte modifié. Résultat ignoré."
-                    } else {
-                        val response = result.getOrNull()
-                        if (response?.success == true && response.available) {
-                            runCatching { response.images.single().bitmap() }.onSuccess {
-                                showImage(it, "Photo IA · SDXL")
-                                status.text = "Photo IA reçue. Vérifie le résultat, puis exporte ou partage l’image."
-                            }.onFailure { status.text = "Image reçue mais invalide." }
+                    val response = result.getOrNull()
+                    fun finishPhoto(bitmap: Bitmap?) {
+                        if (!active || token != generation || operation !== task || task.canceled ||
+                            cloud.owner != account || isDeviceLocked(this)) {
+                            bitmap?.recycle()
+                            if (operation === task) stopGeneration("Session interrompue. Résultat ignoré.")
+                            return
+                        }
+                        operation = null
+                        generate.isEnabled = true
+                        engineChoice.isEnabled = true
+                        cancel.isEnabled = false
+                        if (bitmap != null) {
+                            showImage(bitmap, "Photo IA · SDXL")
+                            status.text = "Photo IA reçue. Vérifie le résultat avant de le partager."
                         } else {
-                            status.text = PhotoGenerationClient.errorMessage(response?.error)
+                            status.text = if (response?.success == true) "Image reçue mais invalide."
+                                else PhotoGenerationClient.errorMessage(response?.error)
                             if (response?.available == false) photoAvailable = false
                         }
+                        save.isEnabled = image != null
                     }
-                    save.isEnabled = image != null
+                    if (response?.success == true && response.available) {
+                        Thread({
+                            val bitmap = if (task.canceled) null else runCatching {
+                                response.images.single().bitmap()
+                            }.getOrNull()
+                            runOnUiThread { finishPhoto(bitmap) }
+                        }, "omniai-photo-decode").start()
+                    } else finishPhoto(null)
                 }
             }.show()
     }

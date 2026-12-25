@@ -1,3 +1,4 @@
+import { validPng } from "./png.mjs";
 // Photo beta: one bounded image; only approved nature/object subjects.
 // Provider remains off until an authorized operator configures a free-plan account.
 const MODEL = "@cf/bytedance/stable-diffusion-xl-lightning";
@@ -48,9 +49,6 @@ async function boundedBytes(stream, limit) {
   for(const chunk of chunks){all.set(chunk,at);at+=chunk.length;}
   return all;
 }
-function png(bytes) {
-  return bytes.length>24 && [137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v);
-}
 function base64(bytes) {
   let value=""; for(let i=0;i<bytes.length;i+=8192) value+=String.fromCharCode(...bytes.subarray(i,i+8192));
   return btoa(value);
@@ -67,7 +65,7 @@ export async function handlePhoto(request, env, fetcher=fetch) {
   try {
     const auth=await fetcher(supabase+"/auth/v1/user",{headers:{Authorization:authorization,apikey:key},redirect:"error",signal:AbortSignal.timeout(8000)});
     if(!auth.ok) return fail(401,"authentication_required");
-    user=await auth.json();
+    user=JSON.parse(new TextDecoder().decode(await boundedBytes(auth.body,65_536)));
     if(typeof user.id!=="string"||user.is_anonymous===true||!user.email_confirmed_at) return fail(403,"account_required");
   } catch { return fail(503,"authentication_unavailable"); }
   let body;
@@ -83,10 +81,11 @@ export async function handlePhoto(request, env, fetcher=fetch) {
   if(body.action!== "generate") return fail(400,"invalid_request",true);
   const prompt=photoPrompt(body.prompt);
   if(!prompt) return fail(400,"photo_subject_not_supported",true);
+  if(body.negative_prompt!==undefined && typeof body.negative_prompt!=="string") return fail(400,"invalid_request",true);
   const negative=typeof body.negative_prompt==="string" ? normalize(body.negative_prompt) : "";
   if(!Object.hasOwn(negatives,negative)) return fail(400,"negative_prompt_not_supported",true);
   const format=body.format||"square";
-  if(!Object.hasOwn(sizes,format)|| (body.count??1)!==1) return fail(400,"invalid_request",true);
+  if(typeof format!=="string"||!Object.hasOwn(sizes,format)|| (body.count??1)!==1) return fail(400,"invalid_request",true);
   const seed=body.seed;
   if(seed!==undefined&&(!Number.isInteger(seed)||seed<0||seed>2147483647)) return fail(400,"invalid_seed",true);
   const steps=body.steps??4;
@@ -97,16 +96,17 @@ export async function handlePhoto(request, env, fetcher=fetch) {
     negative_prompt:"people, human figure, nudity, violence, blood, text, watermark, illustration, cartoon, "+negatives[negative],
     width,height,num_steps:steps,...(seed===undefined?{}:{seed})};
   try{
+    if(request.signal.aborted) return fail(499,"photo_request_canceled",true);
     const response=await fetcher("https://api.cloudflare.com/client/v4/accounts/"+account+"/ai/run/"+MODEL,
       {method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"image/png"},
-        body:JSON.stringify(input),redirect:"error",signal:AbortSignal.timeout(60000)});
+        body:JSON.stringify(input),redirect:"error",signal:AbortSignal.any([request.signal,AbortSignal.timeout(60000)])});
     if(response.status===429||response.status===403) return fail(429,"photo_quota_unavailable",true);
     if(!response.ok) return fail(502,"photo_provider_unavailable",true);
     if(!(response.headers.get("content-type")||"").startsWith("image/png")) return fail(502,"photo_invalid_output",true);
     const bytes=await boundedBytes(response.body,3_000_000);
-    if(!png(bytes)) return fail(502,"photo_invalid_output",true);
+    if(!validPng(bytes)) return fail(502,"photo_invalid_output",true);
     const view=new DataView(bytes.buffer);
     if(view.getUint32(16)>2048||view.getUint32(20)>2048||!view.getUint32(16)||!view.getUint32(20)) return fail(502,"photo_invalid_output",true);
     return json(200,{success:true,available:true,images:[{base64:base64(bytes),url:null,mime_type:"image/png"}],provider:"sdxl-lightning"},started);
-  }catch{return fail(502,"photo_provider_unavailable",true);}
+  }catch{return request.signal.aborted ? fail(499,"photo_request_canceled",true) : fail(502,"photo_provider_unavailable",true);}
 }

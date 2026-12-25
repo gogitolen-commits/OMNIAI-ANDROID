@@ -41,7 +41,7 @@ internal object LiveScreenState {
     @Volatile private var frame: Frame? = null
     private var analysis: AssistantOperation? = null
     @Synchronized fun start() { stop(); running = true }
-    @Synchronized fun clear() { frame?.image?.recycle(); frame = null; turns.clear() }
+    @Synchronized fun clear() { analysis?.cancel(); analysis = null; frame?.image?.recycle(); frame = null; turns.clear() }
     @Synchronized fun stop() { running = false; analysis?.cancel(); analysis = null; clear() }
     @Synchronized fun trackAnalysis(request: AssistantOperation) {
         analysis?.cancel()
@@ -328,7 +328,7 @@ class LiveVisionService : Service() {
         } ?: run { clearOcrCache(); LiveScreenState.clear(); return }
         val previous = cachedBitmap
         val previousText = cachedText
-        if (previous != null && previousText != null && !power.isPowerSaveMode &&
+        if (previous != null && previousText != null &&
             runCatching { previous.sameAs(bitmap) }.getOrDefault(false)) {
             try { publishFrame(bitmap, previousText, now, identical = true) } finally { bitmap.recycle() }
             return
@@ -347,7 +347,7 @@ class LiveVisionService : Service() {
                     val text = it.result.text
                     publishFrame(bitmap, text, now)
                     // Keep one exact, privacy-filtered bitmap only in this consented session.
-                    if (text.isNotBlank() && !ScreenPrivacy.blocksText(text) && !power.isPowerSaveMode) {
+                    if (text.isNotBlank() && !ScreenPrivacy.blocksText(text)) {
                         cachedBitmap = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
                         cachedText = if (cachedBitmap != null) text else null
                     }

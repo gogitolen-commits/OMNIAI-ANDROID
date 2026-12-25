@@ -42,6 +42,12 @@ internal class VoiceActionRunner(private val context: Context, private val launc
             is VoiceCommand.Open -> ActionOutcome(openApp(command.name), ActionState.HANDOFF)
             is VoiceCommand.Settings -> ActionOutcome(openSettings(command.section), ActionState.HANDOFF)
             is VoiceCommand.Volume -> ActionOutcome(volume(command), ActionState.COMPLETED)
+            is VoiceCommand.Timer -> {
+                launch(Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+                ActionOutcome("Minuteur demandé à l’horloge Android.", ActionState.HANDOFF)
+            }
             is VoiceCommand.Alarm -> ActionOutcome(alarm(command.time), ActionState.HANDOFF)
             is VoiceCommand.Reminder -> reminder(command)
             is VoiceCommand.CalendarDraft -> ActionOutcome(calendar(command), ActionState.HANDOFF)

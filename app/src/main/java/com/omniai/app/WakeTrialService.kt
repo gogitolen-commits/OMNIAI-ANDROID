@@ -114,7 +114,8 @@ class WakeTrialService : Service() {
         try {
             val deadline = SystemClock.elapsedRealtime() + 5 * 60_000L
             Model(WakeModel.directory(this).absolutePath).use { model ->
-                Recognizer(model, 16000f).use { recognizer ->
+                Recognizer(model, 16000f, WAKE_GRAMMAR).use { recognizer ->
+                    recognizer.setWords(true)
                     check(running.get() && allowed())
                     val size = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT)
@@ -135,8 +136,7 @@ class WakeTrialService : Service() {
                                 val count = audio.read(buffer, 0, buffer.size)
                                 if (count < 0) error("Microphone unavailable")
                                 if (count > 0 && recognizer.acceptWaveForm(buffer, count)) {
-                                    val text = JSONObject(recognizer.result).optString("text")
-                                    if (isWakeTrialPhrase(text)) {
+                                    if (acceptsWakeResult(JSONObject(recognizer.result))) {
                                         detected = true
                                         break
                                     }

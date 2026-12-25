@@ -70,7 +70,11 @@ jobs:
           grep -Fx 'lib/arm64-v8a/libllama-server-impl.so' apk-files.txt
           "$tools/aapt2" dump resources "$apk" > apk-resources.txt
           grep -F 'drawable/ic_omniai' apk-resources.txt
+          grep -Fx 'lib/arm64-v8a/libvosk.so' apk-files.txt
+          grep -Fx 'lib/arm64-v8a/libjnidispatch.so' apk-files.txt
           mkdir -p dist
+          cp -r app/build/test-results/testDebugUnitTest dist/tests
+          cp app/build/reports/lint-results-debug.xml dist/
           cp "$apk" dist/OMNIAI-test-arm64.apk
           (cd dist && sha256sum OMNIAI-test-arm64.apk > SHA256SUMS)
 

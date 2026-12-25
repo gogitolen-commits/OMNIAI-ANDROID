@@ -65,6 +65,37 @@ def fetch_model(folder):
     return model
 
 
+GRAMMAR = json.loads(re.search(r'WAKE_GRAMMAR = """(.*?)"""', SOURCE)[1])
+
+
+def threshold(name):
+    return float(re.search(name + r" = ([0-9.]+)", SOURCE)[1])
+
+
+def accepted(result):
+    words = result.get("result", [])
+    text = result.get("text", "")
+    if not 2 <= len(words) <= 3 or " ".join(w["word"] for w in words) != text:
+        return False
+    short = text in ("[unk] omni ai", "[unk] omni aïe") and 0.001 <= words[0]["end"] - words[0]["start"] <= threshold("PREFIX_LIMIT")
+    if not short and normalize(text.replace(" aïe", " ai")) not in WAKE:
+        return False
+    return (threshold("NAME_CONFIDENCE") <= words[-2]["conf"] <= 1 and
+            threshold("SHORT_CALL_CONFIDENCE" if short else "NAME_CONFIDENCE") <= words[-1]["conf"] <= 1)
+
+
+def runtime_decode(model, pcm):
+    from vosk import KaldiRecognizer
+    rec = KaldiRecognizer(model, 16000, json.dumps(GRAMMAR, ensure_ascii=False))
+    rec.SetWords(True)
+    finals = []
+    with wave.open(str(pcm), "rb") as audio:
+        while data := audio.readframes(1600):
+            if rec.AcceptWaveform(data):
+                finals.append(json.loads(rec.Result()))
+    return finals
+
+
 def decode(model, pcm, grammar=None):
     from vosk import KaldiRecognizer
     recognizer = (KaldiRecognizer(model, 16000) if grammar is None else
@@ -199,15 +230,16 @@ def main():
                 subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
                                 "-af", "apad=pad_dur=2", "-ar", "16000", "-ac", "1",
                                 "-c:a", "pcm_s16le", str(pcm)], check=True)
-                baseline = decode(model, pcm)
+                baseline = runtime_decode(model, pcm)
                 candidate = decode(model, pcm, grammar) if grammar else []
                 balanced = decode(model, pcm, balanced_grammar) if balanced_grammar else []
                 results.append({"phrase": phrase, "speed": speed, "expected": expected,
-                                "detected": any(normalize(t) in WAKE for t in baseline),
+                                "detected": any(accepted(t) for t in baseline),
                                 "candidate_detected": any(normalize(t) in candidate_wake for t in candidate),
                                 "balanced_detected": any(normalize(t) in candidate_wake for t in balanced),
                                 "final_transcripts": baseline, "candidate_transcripts": candidate,
                                 "balanced_transcripts": balanced})
+        pathlib.Path("wake-results.json").write_text(json.dumps(results, ensure_ascii=False))
         print(json.dumps(results, ensure_ascii=False, indent=2))
         for label, field in (("Android baseline", "detected"), ("Experimental grammar", "candidate_detected"),
                              ("Experimental balanced grammar", "balanced_detected")):

@@ -45,6 +45,8 @@ internal object PhotoGenerationClient {
             require(data.length in 1..4_000_000 && image.getString("mime_type") == "image/png")
             GeneratedPhoto(data, "image/png")
         }
+        require(!success || (available && json.isNull("error")))
+        require(json.optLong("latency_ms") >= 0)
         require(if (success && generation) available && images.size == 1 else images.isEmpty())
         return PhotoGenerationResponse(success, available, images, json.optString("error").takeIf { it.isNotBlank() && it != "null" },
             json.optString("provider").takeIf { it.isNotBlank() && it != "null" }, json.optLong("latency_ms"))

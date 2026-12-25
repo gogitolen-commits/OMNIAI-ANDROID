@@ -5,7 +5,7 @@ on:
     branches: [ main, 'codex/omniai-1.6.1', 'codex/omniai-2.0', 'codex/omniai-2.1' ]
     paths:
       - 'scripts/verify_wake_model.py'
-      - 'app/src/main/java/com/omniai/app/WakeModel.kt'
+      - 'app/src/main/java/com/omniai/app/Wake*.kt'
       - '.github/workflows/wake-model.yml'
   workflow_dispatch:
 
@@ -30,3 +30,8 @@ jobs:
           python -m pip install vosk==0.3.45
       - name: Verify actual model download and synthetic speech
         run: python scripts/verify_wake_model.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wake-results
+          path: wake-results.json
