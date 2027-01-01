@@ -801,6 +801,11 @@ class MainActivity : Activity() {
         if (sending) return
         val onlyText = isImageTextRequest(VoiceCommands.normalize(question))
         if (!onlyText && !localAi.canLook) {
+            if (!localAi.profile.supportsVision) {
+                notice("Heretic fonctionne en texte seul. Pour les images, installe la vision du modèle léger.")
+                openLocalAi()
+                return
+            }
             confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
@@ -1110,14 +1115,22 @@ class MainActivity : Activity() {
         localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
         localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
         LocalModelProfile.values().forEach { profile ->
-            val mode = if (profile == LocalModelProfile.LIGHT) "Léger" else "Avancé"
+            val mode = when (profile) {
+                LocalModelProfile.LIGHT -> "Léger"
+                LocalModelProfile.ADVANCED -> "Avancé"
+                LocalModelProfile.HERETIC -> "Texte seul"
+            }
             val installed = if (localAi.installed(profile)) " · installé" else ""
             button("$mode · ${profile.title}$installed", primary = chosen == profile) {
                 if (localAi.selectProfile(profile)) render()
                 else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
             }
         }
-        label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
+        if (!chosen.supportsVision) {
+            label("Heretic · ${chosen.modelMb} Mo · Texte hors ligne · Android 9+ ARM64", strong = true)
+            label("Version communautaire de jordanwoodson. Les refus sont réduits. Vérifie les réponses importantes. Le téléchargement est contrôlé par SHA-256.")
+            label("Prévois 1 900 Mio de RAM disponible pour ce modèle. Le modèle léger, si installé, prend le relais quand la mémoire manque et peut gérer les images avec son module de vision.")
+        } else label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
         if (chosen == LocalModelProfile.ADVANCED) {
             label("Le 2B peut améliorer les réponses mais demande plus de mémoire et peut être plus lent. Les seuils de RAM sont provisoires ; reviens au modèle léger si nécessaire.")
         }
@@ -1130,14 +1143,14 @@ class MainActivity : Activity() {
             button("Interrompre le téléchargement") { localAi.cancelDownload() }
         } else if (localAi.ready) {
             label(if (localAi.visionReady) "Texte et vision installés." else "Moteur texte installé.")
-            if (!localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            if (chosen.supportsVision && !localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
             button("Retirer le modèle") {
-                confirm("Retirer ${chosen.title} de cet appareil ? L’autre modèle sera conservé.") { localAi.remove() }
+                confirm("Retirer ${chosen.title} de cet appareil ? Les autres modèles seront conservés.") { localAi.remove() }
             }
         } else {
             label(localAi.status ?: "Après le téléchargement, tu peux discuter hors ligne dans OMNIAI.")
-            button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
-            button("Installer le texte seul · ${chosen.modelMb} Mo") { localAi.download() }
+            if (chosen.supportsVision) button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            button("Installer le texte seul · ${chosen.modelMb} Mo", primary = !chosen.supportsVision) { localAi.download() }
         }
     }
 

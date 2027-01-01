@@ -1,5 +1,11 @@
 # OMNIAI Android
 
+## 3.0.0 Preview 8 · Android ARM64
+
+Dans OMNIAI Test 8, ouvrir Compte → IA locale, sélectionner Qwen3.5-2B Heretic, puis installer le texte seul (1 271 Mo). Le fichier [GGUF communautaire](https://huggingface.co/jordanwoodson/Qwen3.5-2B-heretic-GGUF/blob/c166d9f30a342a379bbe3299aef938834654e1aa/Qwen3.5-2B-heretic-Q4_K_M.gguf) est vérifié par taille et empreinte SHA-256 après téléchargement. Les réponses peuvent être erronées. Ce profil facultatif ne modifie pas les autorisations Android.
+
+Pour tester, désactiver la préférence Apps Script et poser une question de texte hors ligne. Consulter « Dernier modèle utilisé » après génération. Si la mémoire est insuffisante, le 0.8B peut prendre le relais quand il est installé. La vision nécessite un profil distinct. Le paquet de test com.omniai.app.preview8 conserve les installations précédentes séparées et ne transfère pas leurs données locales.
+
 ## 3.0.0 Preview 7 · Android ARM64
 
 L’APK de test OMNIAI Test utilise le paquet com.omniai.app.preview. L’installation est indépendante de la version publique et des anciennes préversions. Les données et modèles locaux ne sont pas transférés. Conserver les anciennes applications. Un compte partagé peut synchroniser des données selon ses réglages.
