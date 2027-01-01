@@ -22,11 +22,22 @@ case "${1:-serve}" in
       --ctx-size 16384 --parallel 1 --jinja
     ;;
   check)
-    curl -fsS --max-time 16 -H @<(printf 'Authorization: Bearer %s\n' "$(cat api.key)") \
+    [[ -s api.key ]] || { echo "Clé du serveur absente." >&2; exit 1; }
+    curl -fsS --noproxy '*' --max-time 5 -H @<(printf 'Authorization: Bearer %s\n' "$(cat api.key)") \
+      http://127.0.0.1:8080/lora-adapters |
+      python3 -c '
+import json, os, sys
+rows = json.load(sys.stdin)
+active = [row for row in rows if row["scale"] != 0]
+if (len(active) != 1 or active[0]["scale"] != 1.0 or
+    os.path.basename(active[0]["path"]) != sys.argv[1]):
+    sys.exit("Contrôle refusé : ARA v2 trial-38 doit être le seul adaptateur actif à 1.0.")
+' "${adapter##*/}"
+    curl -fsS --noproxy '*' --max-time 16 -H @<(printf 'Authorization: Bearer %s\n' "$(cat api.key)") \
       -H 'Content-Type: application/json' http://127.0.0.1:8080/v1/chat/completions \
       -d '{"model":"omniai-qwen4-ara","messages":[{"role":"user","content":"Réponds uniquement OK."}],"max_tokens":40,"chat_template_kwargs":{"enable_thinking":false}}' |
-      python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["model"]=="omniai-qwen4-ara" and r["choices"][0]["message"]["content"].strip() else 1)'
-    echo "Réponse reçue du serveur local."
+      python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["model"]=="omniai-qwen4-ara" and r["choices"][0]["message"]["content"].strip().upper().rstrip(".!")=="OK" else 1)'
+    echo "ARA v2 trial-38 actif selon llama.cpp, réponse de contrôle correcte."
     ;;
   *) exit 2 ;;
 esac

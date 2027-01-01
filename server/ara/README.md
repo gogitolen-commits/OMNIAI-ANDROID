@@ -8,7 +8,7 @@ Prévoir plus de 35 Go de disque et assez de mémoire pour les poids, le context
 
 1. Lancer `bash server/ara/run.sh download` pour obtenir [Qwen4 GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) et [ARA v2 trial-38](https://huggingface.co/rockerBOO/Qwen4-35B-A3B-heretic-ara-lora).
 2. Lancer `bash server/ara/run.sh serve`. Vérifier dans les journaux de démarrage que les deux fragments et l’adaptateur sont chargés.
-3. Depuis un autre terminal, exécuter `bash server/ara/run.sh check`. Le test confirme la réponse et l’alias. Il ne prouve pas à lui seul le chargement du LoRA.
+3. Depuis un autre terminal, exécuter `bash server/ara/run.sh check`. Le test vérifie que llama.cpp déclare trial-38 seul actif au poids 1, puis contrôle l’alias et la réponse attendue. Le nom déclaré ne certifie pas l’intégrité des poids. Garder /lora-adapters privé.
 4. Configurer un proxy HTTPS avec limitation de débit vers 127.0.0.1:8080. Exposer uniquement POST /v1/chat/completions. Conserver l’en-tête Authorization. Vérifier que la génération tient dans le délai de 16 secondes et tester les réponses en français.
 
 ## Activation
