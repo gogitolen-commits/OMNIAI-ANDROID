@@ -90,7 +90,7 @@ internal fun parseArtScene(raw: String): ArtScene {
 }
 
 internal enum class StudioEngine(val label: String) {
-    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA"), DIFFUSION("Diffusion locale · expérimentale")
+    QWEN("IA locale · Qwen"), TEMPLATES("Composition rapide · sans IA"), DIFFUSION("Diffusion locale · expérimentale"), PHOTO("Photo réaliste · en ligne")
 }
 
 internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): ArtScene {
@@ -113,7 +113,7 @@ internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): Ar
             repeat(8) { shape("e", r.nextInt(95), r.nextInt(95), 2 + r.nextInt(3), 2 + r.nextInt(3), 4) }
         }
         ArtTheme.LANDSCAPE -> {
-            shape("e", 60, 10, 23, 23, 4)
+            shape("e", 12 + r.nextInt(62), 5 + r.nextInt(14), 23, 23, 4)
             shape("t", 0, 23, 75, 69, 1)
             shape("t", 38, 36, 62, 57, 2)
             shape("t", 0, 45, 60, 55, 3)
@@ -126,6 +126,7 @@ internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): Ar
         }
         ArtTheme.FLORAL -> {
             shape("r", 48, 44, 4, 50, 2)
+            repeat(5) { shape("e",r.nextInt(90),r.nextInt(88),5,5,1) }
             shape("e", 22, 59, 29, 12, 2)
             shape("e", 49, 67, 29, 13, 2)
             shape("e", 33, 14, 23, 30, 3)
@@ -163,8 +164,53 @@ private fun renderArt(scene: ArtScene, width: Int, height: Int): Bitmap {
 }
 
 class ImageStudioActivity : Activity() {
+    private lateinit var scroll: ScrollView
+    private val editButtons = mutableListOf<Button>()
+    private lateinit var compareButton: Button
+    private lateinit var undoButton: Button
+    private lateinit var redoButton: Button
+    private lateinit var variant: Button
+    private lateinit var quick: Button
+    private val timer = android.os.Handler(android.os.Looper.getMainLooper())
+    private var timeout: Runnable? = null
+
+    private fun clearTimer() {
+        timeout?.let { timer.removeCallbacks(it) }
+        timeout = null
+    }
+
+    private fun refreshTools() {
+        val busy = operation != null || segmenting
+        cancel.visibility = if (busy) View.VISIBLE else View.GONE
+        cancel.isEnabled = busy
+        generate.isEnabled = !busy
+        generate.alpha = if (busy) .45f else 1f
+        variant.visibility = if (busy) View.GONE else View.VISIBLE
+        quick.visibility = if (timeout != null) View.VISIBLE else View.GONE
+        engineChoice.isEnabled = !busy
+        val available = image != null && !busy
+        editButtons.forEach { it.visibility = if (available) View.VISIBLE else View.GONE }
+        compareButton.visibility = if (available && previousEdit != null) View.VISIBLE else View.GONE
+        undoButton.visibility = compareButton.visibility
+        redoButton.visibility = if (available && nextEdit != null) View.VISIBLE else View.GONE
+        save.isEnabled = available
+    }
+
+    private fun interruptFor(action: () -> Unit) {
+        if (operation == null && !segmenting) { action(); return }
+        AlertDialog.Builder(this).setTitle("Interrompre le traitement ?")
+            .setMessage("Le résultat en cours sera perdu.")
+            .setNegativeButton("Patienter",null)
+            .setPositiveButton("Interrompre") { _, _ ->
+                stopGeneration("Traitement interrompu.")
+                action()
+            }.show()
+    }
     private var operation: AssistantOperation? = null
     private var generation = 0
+    private data class Revision(val bitmap: Bitmap, val title: String, val id: String?)
+    private var previousEdit: Revision? = null
+    private var nextEdit: Revision? = null
     private var image: Bitmap? = null
     private lateinit var preview: ImageView
     private lateinit var status: TextView
@@ -176,6 +222,16 @@ class ImageStudioActivity : Activity() {
     private lateinit var themeChoice: Spinner
     private lateinit var paletteChoice: Spinner
     private lateinit var formatChoice: Spinner
+    private lateinit var photoPrompt: android.widget.EditText
+    private lateinit var photoNegative: android.widget.EditText
+    private lateinit var photoInfo: TextView
+    private lateinit var photoCheck: Button
+    private lateinit var photoExamples: Button
+    private lateinit var photoExclusions: Button
+    private lateinit var localFallback: Button
+    private val cloud get() = (application as OmniaiApplication).cloud
+    private var photoAvailable = false
+    private var photoStatusOperation: AssistantOperation? = null
     private var active = false
     private var segmenting = false
     private var currentId: String? = null
@@ -191,7 +247,7 @@ class ImageStudioActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val p = (20 * resources.displayMetrics.density).toInt()
             setPadding(p, p, p, p)
-            setBackgroundColor(Color.rgb(16, 12, 32))
+            setBackgroundColor(Palette.background)
         }
         fun label(text: String, size: Float = 15f) = TextView(this).apply {
             this.text = text
@@ -201,35 +257,129 @@ class ImageStudioActivity : Activity() {
         }.also { column.addView(it) }
         fun button(text: String, action: () -> Unit) = Button(this).apply {
             this.text = text
-            setOnClickListener { action() }
-        }.also { column.addView(it, -1, -2) }
+            isAllCaps = false
+            backgroundTintList = null
+            background = pressedSurface(Palette.surface,14,Palette.outline)
+            setTextColor(Palette.text)
+            minHeight = (48*resources.displayMetrics.density).toInt()
+            setOnClickListener {
+                if (this === cancel || this === quick) action() else interruptFor(action)
+            }
+        }.also { column.addView(it, LinearLayout.LayoutParams(-1,-2).apply {
+            topMargin = (5*resources.displayMetrics.density).toInt()
+        }) }
         fun spinner(title: String, values: List<String>): Spinner {
             label(title)
             return Spinner(this).apply {
                 adapter = ArrayAdapter(this@ImageStudioActivity, android.R.layout.simple_spinner_dropdown_item, values)
             }.also { column.addView(it, -1, -2) }
         }
-        label("OMNIAI · Studio images", 25f)
-        label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
-        button("Retour à l’assistant vocal") { finish() }
+        fun px(n: Int) = (n*resources.displayMetrics.density).toInt()
+        label("Studio",22f).gravity = android.view.Gravity.CENTER
+        column.addView(LinearLayout(this).apply {
+            listOf("Images","Vidéos","Retouches").forEachIndexed { i, name ->
+                addView(Button(this@ImageStudioActivity).apply {
+                    text = name
+                    isAllCaps = false
+                    textSize = 13f
+                    setPadding(0,0,0,0)
+                    backgroundTintList = null
+                    background = pressedSurface(if (i == 0) Palette.accent else Palette.background,24)
+                    setTextColor(if (i == 0) Palette.onAccent else Palette.text)
+                    setOnClickListener {
+                        if (i != 0) interruptFor {
+                            startActivity(mediaIntent(this@ImageStudioActivity,if (i == 1) "text_video" else "image_edit",""))
+                        }
+                    }
+                },LinearLayout.LayoutParams(0,px(48),1f))
+            }
+        },-1,-2)
+        label("Illustration géométrique sur l’appareil ou photo avec un moteur distant.")
+        val previewIndex = column.childCount
+
         engineChoice = spinner("Moteur", engines.map { it.label })
-        themeChoice = spinner("Thème", ArtTheme.values().map { it.label })
+        engineChoice.setSelection(engines.indexOf(StudioEngine.TEMPLATES))
+        photoInfo = label("Photo : moteur distant à vérifier. Décris un animal, un paysage ou un objet (ex. chat noir, montagne, fleurs).")
+        fun photoField(hintText: String, max: Int) = android.widget.EditText(this).apply {
+            hint = hintText
+            setTextColor(Color.rgb(234, 229, 255))
+            setHintTextColor(Color.rgb(180, 170, 210))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            minLines = 2
+        }.also { column.addView(it, -1, -2) }
+        photoPrompt = photoField("Description de la photo", 600)
+        photoNegative = photoField("À éviter (flou, texte, filigrane)", 100)
+        photoExamples = button("Composer une description guidée") { choosePhotoExample() }
+        photoExclusions = button("Choisir les éléments à éviter") {
+            if (operation == null && !segmenting && !isDeviceLocked(this)) {
+                val options = arrayOf("Aucun", "flou", "texte", "filigrane", "flou et texte")
+                AlertDialog.Builder(this).setTitle("Éléments à éviter")
+                    .setItems(options) { _, index -> photoNegative.setText(if (index == 0) "" else options[index]) }
+                    .setNegativeButton("Annuler", null).show()
+            }
+        }
+        photoCheck = button("Vérifier la disponibilité du moteur photo") { checkPhotoAvailability() }
+        localFallback = button("Utiliser les illustrations locales à la place") {
+            if (operation == null && !segmenting) {
+                    val index = engines.indexOf(StudioEngine.TEMPLATES)
+                if (index >= 0) {
+                    engineChoice.setSelection(index)
+                    status.text = "Mode illustration sélectionné. Il ne produit pas de photo réaliste."
+                }
+            }
+        }
+        themeChoice = spinner("Thème · illustrations", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
-        generate = button("Générer une illustration IA") { createArt() }
-        button("Nouvelle variante IA") { createArt(variation = true) }
+        generate = button("Créer") { createArt() }.apply {
+            background = pressedSurface(Palette.accent,14)
+            setTextColor(Palette.onAccent)
+        }
+        variant = button("Nouvelle variante") { createArt(variation = true) }
         button("Bibliothèque locale") { showLibrary() }
         button("Importer une image à modifier") { pickImage() }
         cancel = button("Annuler la génération") { stopGeneration("Génération annulée.") }.apply { isEnabled = false }
-        status = label("Prêt. Choisis un thème et une palette.")
+        quick = button("Passer au rendu rapide sans IA") {
+            stopGeneration("Qwen arrêté.")
+            engineChoice.setSelection(engines.indexOf(StudioEngine.TEMPLATES))
+            createArt(fast = true)
+        }
+        status = label("Crée une illustration ou importe une image pour la retoucher.",14f).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(px(16),px(8),px(16),px(8))
+        }
+        column.removeView(status)
+        column.removeView(cancel)
+        column.removeView(quick)
         preview = ImageView(this).apply {
             contentDescription = "Aperçu de l’illustration créée"
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
         }
-        column.addView(preview, -1, -2)
+        preview.background = preview.rounded(Palette.surface,18)
+        preview.clipToOutline = true
+        column.addView(preview,previewIndex,LinearLayout.LayoutParams(-1,px(240)))
+        button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
+        val firstTool = column.childCount
         button("Modifier : rotation, miroir, couleurs") { editImage() }
+        compareButton = button("Comparer avec la version précédente") {
+            val before = previousEdit ?: return@button
+            if (operation != null || segmenting) return@button
+            val pair = LinearLayout(this).apply {
+                for (item in listOf(before.bitmap, image)) {
+                    addView(ImageView(this@ImageStudioActivity).apply {
+                        setImageBitmap(item)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }, LinearLayout.LayoutParams(0, (resources.displayMetrics.heightPixels / 3), 1f))
+                }
+            }
+            AlertDialog.Builder(this).setTitle("Avant  /  Après").setView(pair)
+                .setPositiveButton("Fermer", null).show()
+        }
+        undoButton = button("Annuler la dernière retouche") { swapEdit(false) }
+        redoButton = button("Rétablir la retouche") { swapEdit(true) }
         button("Détourage IA · arrière-plan de portrait") { cutoutPortrait() }
         button("Ajouter aux favoris / retirer") { toggleFavorite() }
         button("Partager l’image") { shareArt() }
@@ -240,26 +390,227 @@ class ImageStudioActivity : Activity() {
                     exportArt()
                 }.show()
         }.apply { isEnabled = false }
-        setContentView(ScrollView(this).apply { addView(column); isFillViewport = true })
+        for (i in firstTool until column.childCount) editButtons.add(column.getChildAt(i) as Button)
+        // Keep photo actions next to the visible preview.
+        editButtons.forEachIndexed { index, tool ->
+            column.removeView(tool)
+            column.addView(tool,previewIndex + 1 + index)
+        }
+        refreshTools()
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.background)
+            scroll = ScrollView(this@ImageStudioActivity).apply { addView(column); isFillViewport = true }
+            addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
+            addView(status,-1,-2)
+            addView(quick,-1,-2)
+            addView(cancel,-1,-2)
+            addView(bottomTabs(this@ImageStudioActivity,2) { i ->
+                if (i != 2) interruptFor {
+                    if (i == 0) startActivity(Intent(this@ImageStudioActivity,VoiceToolActivity::class.java)
+                        .putExtra("voice_home",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    else startActivity(Intent(this@ImageStudioActivity,MainActivity::class.java)
+                        .putExtra(if (i == 1) "open_text_chat" else "voice_preferences",true)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    finish()
+                }
+            }, -1,-2)
+        }
+        shell.fitSystemEdges()
+        setContentView(shell)
+        val incoming = intent.getStringExtra("photo_prompt")
+        if (incoming != null) {
+            photoPrompt.setText(incoming.take(600))
+            engineChoice.setSelection(engines.indexOf(StudioEngine.PHOTO))
+        }
+        engineChoice.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateEngineControls()
+                if (active && photoMode() && operation == null) checkPhotoAvailability()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        updateEngineControls()
     }
 
-    override fun onResume() { super.onResume(); active = true }
+    override fun onResume() {
+        super.onResume()
+        active = true
+        if (photoMode()) checkPhotoAvailability()
+    }
     override fun onPause() {
         active = false
+        photoStatusOperation?.cancel()
+        photoStatusOperation = null
+        photoAvailable = false
         if (operation != null || segmenting) stopGeneration("Traitement interrompu.")
         super.onPause()
     }
     override fun onDestroy() {
+        clearTimer()
         operation?.cancel()
+        photoStatusOperation?.cancel()
         generation++
         preview.setImageDrawable(null)
         image = null
         super.onDestroy()
     }
 
-    private fun createArt(variation: Boolean = false) {
+    private fun photoMode(): Boolean =
+        engines.getOrNull(engineChoice.selectedItemPosition) == StudioEngine.PHOTO
+
+    private fun choosePhotoExample() {
+        if (!active || !photoMode() || operation != null || segmenting || isDeviceLocked(this)) return
+        val subjects = arrayOf("chat", "chat noir", "chaton", "chien", "oiseau", "papillon",
+            "montagne", "plage", "forêt", "cascade", "lac", "fleurs", "maison", "voiture",
+            "vase", "pomme", "planète", "galaxie")
+        val settings = arrayOf("Sans décor supplémentaire", "dans un jardin", "dans une forêt",
+            "sur la plage", "sur un canapé", "au coucher du soleil", "sur fond blanc", "sous la neige")
+        AlertDialog.Builder(this).setTitle("Sujet de la photo").setItems(subjects) { _, subject ->
+            if (active && photoMode() && operation == null && !isDeviceLocked(this)) {
+                AlertDialog.Builder(this).setTitle("Décor (facultatif)").setItems(settings) { _, setting ->
+                    if (active && photoMode() && operation == null && !isDeviceLocked(this))
+                        photoPrompt.setText(subjects[subject] + if (setting == 0) "" else " " + settings[setting])
+                }.setNegativeButton("Annuler", null).show()
+            }
+        }.setNegativeButton("Annuler", null).show()
+    }
+
+    private fun updateEngineControls() {
+        val photo = photoMode()
+        listOf(photoPrompt, photoNegative, photoInfo, photoCheck, photoExamples, photoExclusions, localFallback).forEach {
+            it.visibility = if (photo) View.VISIBLE else View.GONE
+        }
+        formatChoice.isEnabled = true
+        val formatLabels = if (photo) listOf("Carré · 768 × 768", "Paysage · 768 × 576", "Portrait · 576 × 768")
+            else listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024")
+        val selectedFormat = formatChoice.selectedItemPosition.coerceIn(0, 2)
+        formatChoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, formatLabels)
+        formatChoice.setSelection(selectedFormat)
+        themeChoice.isEnabled = !photo
+        paletteChoice.isEnabled = !photo
+        generate.text = when (engines.getOrNull(engineChoice.selectedItemPosition)) {
+            StudioEngine.TEMPLATES -> "Créer une illustration rapide"
+            StudioEngine.PHOTO -> "Générer une photo IA"
+            else -> "Générer une illustration IA"
+        }
+        if (!photo) {
+            photoStatusOperation?.cancel()
+            photoStatusOperation = null
+            photoAvailable = false
+        }
+    }
+
+    private fun checkPhotoAvailability() {
+        if (!active || !photoMode() || operation != null || photoStatusOperation != null) return
+        photoAvailable = false
+        val account = cloud.owner
+        if (account == GUEST) {
+            photoInfo.text = "Connecte-toi à ton compte OMNIAI pour vérifier le moteur photo."
+            return
+        }
+        photoInfo.text = "Vérification du moteur photo…"
+        val task = AssistantOperation()
+        photoStatusOperation = task
+        cloud.requestPhoto(account, org.json.JSONObject().put("action", "status"), task) { result ->
+            if (photoStatusOperation !== task || task.canceled) return@requestPhoto
+            photoStatusOperation = null
+            if (!active || !photoMode() || cloud.owner != account) return@requestPhoto
+            val answer = result.getOrNull()
+            photoAvailable = answer?.available == true && answer.success
+            val flux = photoAvailable && answer?.provider == "flux-1-schnell"
+            if (flux) {
+                formatChoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("Format natif FLUX · exclusions indicatives"))
+                formatChoice.isEnabled = false
+            } else if (!formatChoice.isEnabled) updateEngineControls()
+            photoInfo.text = if (photoAvailable)
+                "Moteur photo disponible · sujets simples : animaux, paysages, objets. Exemple : chat noir dans un jardin."
+                else if (result.isFailure) "Vérification impossible. Vérifie la connexion et réessaie."
+                else PhotoGenerationClient.errorMessage(answer?.error)
+        }
+    }
+
+    private fun createPhoto(variation: Boolean) {
+        if (!photoAvailable) {
+            status.text = "Moteur photo non disponible. Vérifie sa configuration avant de générer."
+            checkPhotoAvailability()
+            return
+        }
+        val prompt = photoPrompt.text.toString().trim()
+        val negative = photoNegative.text.toString().trim()
+        val format = when (formatChoice.selectedItemPosition) {
+            1 -> "landscape"
+            2 -> "portrait"
+            else -> "square"
+        }
+        val payload = runCatching {
+            PhotoGenerationRequest(prompt, negative, format,
+                seed = if (variation) java.util.Random().nextInt(Int.MAX_VALUE) else null).encode()
+        }.getOrElse {
+            status.text = "Saisis une description valide."
+            return
+        }
+        val account = cloud.owner
+        AlertDialog.Builder(this).setTitle("Générer une photo en ligne ?")
+            .setMessage("Seuls la description, les options et la session OMNIAI sont envoyés à Supabase. Le serveur transmet une description autorisée au moteur photo distant. N’indique aucune donnée personnelle. Aucun envoi automatique.")
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Générer") { _, _ ->
+                if (!active || !photoMode() || operation != null || cloud.owner != account ||
+                    account == GUEST || isDeviceLocked(this) || !photoAvailable) return@setPositiveButton
+                val token = ++generation
+                val task = AssistantOperation()
+                operation = task
+                refreshTools()
+                generate.isEnabled = false
+                engineChoice.isEnabled = false
+                cancel.isEnabled = true
+                save.isEnabled = false
+                status.text = "Génération photo en cours…"
+                cloud.requestPhoto(account, payload, task) { result ->
+                    if (!active || token != generation || operation !== task || task.canceled) return@requestPhoto
+                    val response = result.getOrNull()
+                    fun finishPhoto(bitmap: Bitmap?) {
+                        if (!active || token != generation || operation !== task || task.canceled ||
+                            cloud.owner != account || isDeviceLocked(this)) {
+                            bitmap?.recycle()
+                            if (operation === task) stopGeneration("Session interrompue. Résultat ignoré.")
+                            return
+                        }
+                        operation = null
+                    refreshTools()
+                        generate.isEnabled = true
+                        engineChoice.isEnabled = true
+                        cancel.isEnabled = false
+                        if (bitmap != null) {
+                            showImage(bitmap, if (response?.provider == "flux-1-schnell") "Photo IA · FLUX" else "Photo IA · SDXL")
+                            status.text = "Photo IA reçue. Vérifie le résultat avant de le partager."
+                        } else {
+                            status.text = if (response?.success == true) "Image reçue mais invalide."
+                                else PhotoGenerationClient.errorMessage(response?.error)
+                            if (response?.available == false) photoAvailable = false
+                        }
+                        save.isEnabled = image != null
+                    }
+                    if (response?.success == true && response.available) {
+                        Thread({
+                            val bitmap = if (task.canceled) null else runCatching {
+                                response.images.single().bitmap()
+                            }.getOrNull()
+                            runOnUiThread { finishPhoto(bitmap) }
+                        }, "omniai-photo-decode").start()
+                    } else finishPhoto(null)
+                }
+            }.show()
+    }
+
+    private fun createArt(variation: Boolean = false, fast: Boolean = false) {
         if (!active || operation != null || segmenting || isDeviceLocked(this)) return
-        val engine = engines[engineChoice.selectedItemPosition]
+        val engine = if (fast) StudioEngine.TEMPLATES else engines[engineChoice.selectedItemPosition]
+        if (engine == StudioEngine.PHOTO) {
+            createPhoto(variation)
+            return
+        }
         val theme = ArtTheme.values()[themeChoice.selectedItemPosition]
         val palette = ArtPalette.values()[paletteChoice.selectedItemPosition]
         val size = when (formatChoice.selectedItemPosition) {
@@ -282,6 +633,7 @@ class ImageStudioActivity : Activity() {
             }) { result ->
                 if (!active || token != generation || isFinishing || isDestroyed) return@generate
                 operation = null
+                refreshTools()
                 generate.isEnabled = true
                 cancel.isEnabled = false
                 result.onSuccess {
@@ -293,58 +645,90 @@ class ImageStudioActivity : Activity() {
                 }
                 save.isEnabled = image != null
             }
+            refreshTools()
             return
         }
+        fun renderLocal(reason: String) {
+            val scene = templateScene(theme,palette,System.nanoTime())
+            showImage(renderArt(scene,size.first,size.second),"Composition rapide · " + theme.label)
+            status.text = reason + if (storeCurrent()) "Rendu sans IA enregistré." else "Rendu sans IA prêt. Exporte-le pour le garder."
+        }
         if (engine == StudioEngine.TEMPLATES) {
-            val bitmap = renderArt(templateScene(theme, palette, System.nanoTime()), size.first, size.second)
-            showImage(bitmap, "Composition rapide · " + theme.label)
-            status.text = if (storeCurrent()) "Composition sans IA enregistrée." else "Composition créée ; bibliothèque indisponible."
+            renderLocal("")
             return
         }
         if (!ai.canGenerate) {
-            status.text = "Installe Qwen dans Réglages et modèles IA ou sélectionne Composition rapide."
+            renderLocal("Qwen indisponible. ")
             return
         }
         val token = ++generation
-        generate.isEnabled = false
-        cancel.isEnabled = true
-        save.isEnabled = false
-        status.text = "Composition par Qwen en cours…"
+        status.text = "Qwen démarre… Rendu rapide sans IA après 45 s."
         val prompt = if (variation) studioPrompt(theme, palette).replace(
             "Arrange layers back to front.", "Arrange layers back to front. Create a distinct alternative composition with different positions and proportions."
         ) else studioPrompt(theme, palette)
-        operation = ai.generate(prompt, 640) { result ->
-            if (!active || token != generation || isFinishing || isDestroyed) return@generate
-            operation = null
-            generate.isEnabled = true
-            cancel.isEnabled = false
-            val output = result.mapCatching { renderArt(parseArtScene(it), size.first, size.second) }
-            output.onSuccess {
-                showImage(it, theme.label + " · " + palette.label)
-                status.text = if (storeCurrent()) "Illustration IA créée et ajoutée à la bibliothèque." else "Illustration créée ; enregistrement local indisponible."
-            }.onFailure { status.text = "Composition non valide ou moteur indisponible. Essaie à nouveau ou choisis le modèle avancé." }
-            save.isEnabled = image != null
+        val deadline = Runnable {
+            if (token == generation && active && !isFinishing && !isDestroyed) {
+                stopGeneration("Délai atteint.")
+                if (!isDeviceLocked(this)) renderLocal("Qwen trop lent. ")
+            }
         }
+        timeout = deadline
+        timer.postDelayed(deadline,45000L)
+        operation = ai.generateStreaming(prompt,640,{ partial ->
+            if (active && token == generation && timeout != null)
+                status.text = "Qwen compose · ${partial.length} caractères · limite 45 s"
+        }) { result ->
+            if (!active || token != generation || isFinishing || isDestroyed) return@generateStreaming
+            clearTimer()
+            operation = null
+            refreshTools()
+            if (isDeviceLocked(this)) { status.text = "Téléphone verrouillé."; return@generateStreaming }
+            result.mapCatching { renderArt(parseArtScene(it),size.first,size.second) }
+                .onSuccess {
+                    showImage(it,theme.label + " · " + palette.label)
+                    status.text = if (storeCurrent()) "Illustration IA enregistrée." else "Illustration prête. Exporte-la pour la garder."
+                }.onFailure { renderLocal("Réponse de Qwen inutilisable. ") }
+        }
+        refreshTools()
     }
 
     private fun stopGeneration(message: String) {
+        clearTimer()
         generation++
         segmenting = false
         operation?.cancel()
         operation = null
         status.text = message
         generate.isEnabled = true
+        engineChoice.isEnabled = true
         cancel.isEnabled = false
-        save.isEnabled = image != null
+        refreshTools()
     }
 
-    private fun showImage(bitmap: Bitmap, title: String, id: String? = null) {
+    private fun swapEdit(redo: Boolean) {
+        if (operation != null || segmenting) return
+        val target = if (redo) nextEdit else previousEdit
+        if (target == null) {
+            status.text = "Aucune retouche disponible."
+            return
+        }
+        val current = Revision(image ?: return, currentTitle, currentId)
+        showImage(target.bitmap, target.title, target.id)
+        if (redo) previousEdit = current else nextEdit = current
+        refreshTools()
+        status.text = "Aperçu modifié. Les versions enregistrées restent dans la bibliothèque."
+    }
+
+    private fun showImage(bitmap: Bitmap, title: String, id: String? = null, edit: Boolean = false) {
+        previousEdit = if (edit) image?.let { Revision(it, currentTitle, currentId) } else null
+        nextEdit = null
         currentId = id
         currentTitle = title
         image = bitmap
         preview.setImageBitmap(bitmap)
         preview.visibility = View.VISIBLE
-        save.isEnabled = true
+        refreshTools()
+        preview.post { if (!isDestroyed && !isFinishing) scroll.smoothScrollTo(0,preview.top) }
     }
 
     private fun storeCurrent(): Boolean {
@@ -386,6 +770,8 @@ class ImageStudioActivity : Activity() {
                                 if (file.delete()) {
                                     favoritePrefs.edit().remove("title_$id").remove("favorite_$id").apply()
                                     if (currentId == id) currentId = null
+                                    if (previousEdit?.id == id) previousEdit = null
+                                    if (nextEdit?.id == id) nextEdit = null
                                     status.text = "Image retirée de la bibliothèque."
                                 } else status.text = "Suppression impossible."
                             }.show()
@@ -425,6 +811,7 @@ class ImageStudioActivity : Activity() {
                     }
                     val token = ++generation
                     segmenting = true
+        refreshTools()
                     generate.isEnabled = false
                     cancel.isEnabled = true
                     save.isEnabled = false
@@ -432,10 +819,11 @@ class ImageStudioActivity : Activity() {
                     PortraitCutout.process(source, background) { result ->
                         if (!active || token != generation || isFinishing || isDestroyed) return@process
                         segmenting = false
+            refreshTools()
                         generate.isEnabled = true
                         cancel.isEnabled = false
                         result.onSuccess {
-                            showImage(it, "Détourage · $currentTitle")
+                            showImage(it, "Détourage · $currentTitle", edit = true)
                             status.text = if (storeCurrent()) "Détourage enregistré ; original conservé." else "Détourage créé ; bibliothèque indisponible."
                         }.onFailure {
                             status.text = "Détourage impossible. Essaie un portrait net avec une personne visible."
@@ -464,7 +852,7 @@ class ImageStudioActivity : Activity() {
                     }
                 }
                 result.onSuccess {
-                    showImage(it, "Retouche · $currentTitle")
+                    showImage(it, "Retouche · $currentTitle", edit = true)
                     status.text = if (storeCurrent()) "Retouche enregistrée ; original conservé." else "Retouche créée ; bibliothèque indisponible."
                 }.onFailure { status.text = "Retouche impossible." }
             }.show()

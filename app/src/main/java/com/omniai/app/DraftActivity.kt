@@ -30,10 +30,14 @@ class DraftActivity : Activity() {
     private var rewrite: AssistantOperation? = null
     private lateinit var activityStatus: TextView
     private lateinit var recipientLabel: TextView
+    private lateinit var openButton: Button
     private val edits = ArrayDeque<String>()
+    private data class RetainedDraft(val number: String, val message: String?, val recipient: String, val edits: List<String>)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        val retained = lastNonConfigurationInstance as? RetainedDraft
         channel = intent.getStringExtra("channel")?.takeIf { it in setOf("sms", "whatsapp", "call") } ?: "sms"
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -70,24 +74,26 @@ class DraftActivity : Activity() {
         }
         panel.addView(recipientLabel)
         phone = field("Numéro de téléphone", InputType.TYPE_CLASS_PHONE, 30).apply {
-            setText(number)
+            setText(retained?.number ?: number)
         }
-        phone.addTextChangedListener { recipientLabel.text = "Destinataire : vérifie le numéro saisi." }
+        phone.addTextChangedListener {
+            recipientLabel.text = "Destinataire : vérifie le numéro saisi."
+            refreshOpenLabel()
+        }
+        if (retained != null) recipientLabel.text = retained.recipient
         panel.addView(phone)
         addButton(panel, "Choisir dans les contacts") { pickPhone() }
         if (channel != "call") {
             text = field("Texte du message", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 2000)
-                .apply { setText(intent.getStringExtra("draft").orEmpty()) }
+                .apply { setText(retained?.message ?: intent.getStringExtra("draft").orEmpty()) }
                 .also { panel.addView(it) }
             addButton(panel, "Corriger à la voix") { dictate() }
             addButton(panel, "Annuler la dernière correction") { undoEdit() }
             addButton(panel, "Reformuler sur cet appareil") { reformulate() }
         }
-        addButton(panel, when (channel) {
-            "whatsapp" -> "Ouvrir dans WhatsApp"
-            "call" -> "Ouvrir le composeur"
-            else -> "Ouvrir dans Messages"
-        }, primary = true) { handoff() }
+        retained?.edits?.let { edits.addAll(it.takeLast(5)) }
+        openButton = addButton(panel, "Continuer", primary = true) { handoff() }
+        refreshOpenLabel()
         activityStatus = TextView(this).apply {
             setTextColor(Palette.cyan)
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -97,11 +103,25 @@ class DraftActivity : Activity() {
         setContentView(root)
     }
 
+    private fun refreshOpenLabel() {
+        if (!::openButton.isInitialized) return
+        val blank = phone.text.toString().isBlank()
+        openButton.text = when (channel) {
+            "whatsapp" -> if (blank) "Choisir le destinataire dans WhatsApp" else "Ouvrir ce contact dans WhatsApp"
+            "call" -> "Ouvrir le composeur"
+            else -> if (blank) "Choisir le destinataire dans Messages" else "Ouvrir ce SMS dans Messages"
+        }
+    }
+
     private fun handoff() {
         val entered = phone.text.toString()
         val number = verifiedPhone(entered)
         if (entered.isNotBlank() && number == null) {
             phone.error = "Vérifie le numéro."
+            return
+        }
+        if (channel == "call" && number == null) {
+            phone.error = "Choisis un contact ou saisis le numéro à composer."
             return
         }
         val message = text?.text?.toString().orEmpty()
@@ -112,7 +132,7 @@ class DraftActivity : Activity() {
                     .putExtra("sms_body", message))
                 else -> {
                     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
-                    val link = number?.takeIf { it.startsWith("+") }?.let {
+                    val link = number?.let(::whatsappInternationalNumber)?.let {
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + it.drop(1)).buildUpon()
                             .appendQueryParameter("text", message).build())
                     }
@@ -242,6 +262,12 @@ class DraftActivity : Activity() {
         }
     }
 
+    // Retain only plain data in RAM across a configuration change, not a disk-backed draft.
+    @Suppress("DEPRECATION")
+    override fun onRetainNonConfigurationInstance(): Any = RetainedDraft(
+        phone.text.toString(), text?.text?.toString(), recipientLabel.text.toString(), edits.toList()
+    )
+
     override fun onStop() {
         stopDictation()
         rewrite?.cancel()
@@ -283,8 +309,8 @@ class DraftActivity : Activity() {
         setPadding(dp(14), dp(10), dp(14), dp(10))
     }
 
-    private fun addButton(panel: LinearLayout, label: String, primary: Boolean = false, click: () -> Unit) {
-        panel.addView(Button(this).apply {
+    private fun addButton(panel: LinearLayout, label: String, primary: Boolean = false, click: () -> Unit): Button {
+        val button = Button(this).apply {
             this.text = label
             isAllCaps = false
             setTextColor(if (primary) Palette.onCyan else Palette.text)
@@ -292,7 +318,9 @@ class DraftActivity : Activity() {
             background = pressedSurface(if (primary) Palette.cyan else Palette.elevated, 15)
             minHeight = dp(48)
             setOnClickListener { click() }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
+        }
+        panel.addView(button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
+        return button
     }
 
     private fun notice(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
@@ -309,4 +337,15 @@ internal fun verifiedPhone(value: String): String? {
     val digits = trimmed.filter { it in '0'..'9' }
     if (digits.length !in 3..15) return null
     return if (trimmed.startsWith("+")) "+$digits" else digits
+}
+
+/** A direct WhatsApp target needs an explicit international prefix, never an inferred country. */
+internal fun whatsappInternationalNumber(value: String): String? {
+    val number = verifiedPhone(value) ?: return null
+    val digits = when {
+        number.startsWith("+") -> number.drop(1)
+        number.startsWith("00") -> number.drop(2)
+        else -> return null
+    }
+    return if (digits.length in 7..15 && digits.first() != '0') "+$digits" else null
 }

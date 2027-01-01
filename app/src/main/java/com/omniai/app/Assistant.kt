@@ -175,7 +175,7 @@ internal object MemoryRecall {
 
     fun duplicate(content: String, memories: List<LocalRow>, excluding: String? = null): Boolean {
         val key = fingerprint(content)
-        return key.isNotEmpty() && memories.any { it.id != excluding && fingerprint(it.data.optString("content")) == key }
+        return key.isNotEmpty() && memories.any { !it.deleted && it.id != excluding && fingerprint(it.data.optString("content")) == key }
     }
 
     fun relevant(question: String, memories: List<LocalRow>, previousQuestion: String = ""): List<LocalRow> {
@@ -219,13 +219,14 @@ internal fun assistantPayload(message: String, history: List<LocalRow>, memories
         .put("memories", JSONArray(memories.map { it.data.getString("content").take(600) }))
         .put("language", language)
 
-internal data class AssistantAnswer(val reply: String, val mode: String, val limitation: String? = null) {
+internal data class AssistantAnswer(val reply: String, val mode: String, val limitation: String? = null, val ara: Boolean = false) {
     companion object {
         fun decode(response: JSONObject): AssistantAnswer {
             val reply = response.getString("reply")
             check(reply.isNotBlank()) { "L’assistant Supabase a renvoyé une réponse vide." }
             return AssistantAnswer(reply, response.optString("mode"),
-                response.optString("limitation").takeIf { it.isNotBlank() && !response.isNull("limitation") })
+                response.optString("limitation").takeIf { it.isNotBlank() && !response.isNull("limitation") },
+                response.optString("mode") == "model" && response.optString("engine") == "omniai-qwen4-ara")
         }
     }
 }
@@ -242,6 +243,7 @@ private val helpTopic = Regex("\\b(peux tu faire|que sais tu faire|aide(?: moi)?
 
 internal fun localAssistantReply(message: String, memories: List<String>, language: String): String? {
     val text = VoiceCommands.normalize(message)
+    if (language == "pt" || language == "ar") return extraTextReply(text, memories, language)
     fun reply(fr: String, en: String, es: String) = when (language) {
         "en" -> en
         "es" -> es

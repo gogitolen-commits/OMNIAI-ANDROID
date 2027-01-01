@@ -7,6 +7,7 @@ internal sealed interface VoiceCommand {
     data class Open(val name: String) : VoiceCommand
     data class Settings(val section: String) : VoiceCommand
     data class Volume(val percent: Int? = null, val direction: Int = 0) : VoiceCommand
+    data class Timer(val seconds: Int) : VoiceCommand
     data class Alarm(val time: VoiceTime) : VoiceCommand
     data class CalendarDraft(val time: VoiceTime, val title: String) : VoiceCommand
     data class Routine(val name: String) : VoiceCommand
@@ -71,6 +72,16 @@ internal object VoiceCommands {
     private fun single(raw: String): VoiceCommand? {
         val input = raw.trim().trimEnd(',').trim()
         val normalized = normalize(input.trimEnd('.', '!', '?'), punctuation = true)
+        Regex("""(?:(?:mets|lance|demarre|regle) (?:un |le )?)?minuteur (?:de |pour )?([0-9]{1,5}) (secondes?|minutes?|heures?)""")
+            .matchEntire(normalized)?.let {
+                val factor = when (it.groupValues[2].first()) {
+                    'h' -> 3600
+                    'm' -> 60
+                    else -> 1
+                }
+                val seconds = it.groupValues[1].toInt() * factor
+                return if (seconds in 1..86400) VoiceCommand.Timer(seconds) else null
+            }
         if (normalized in setOf("stop", "arrete", "arrete tout", "annule", "annule tout")) return VoiceCommand.Stop
         if (normalized in setOf("aide", "aide-moi", "commandes", "que peux-tu faire")) return VoiceCommand.Help
 

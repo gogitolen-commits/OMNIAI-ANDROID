@@ -22,6 +22,7 @@ def main():
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
         "com.android.alarm.permission.SET_ALARM",
         f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
@@ -41,6 +42,22 @@ def main():
         sys.exit("LiveVisionService must exist once and be non-exported.")
     if not re.search(r'android:foregroundServiceType[^\n]*=\(type 0x11\)0x20', live[0]):
         sys.exit("LiveVisionService must declare only mediaProjection foreground type.")
+    wake = [s for s in services if 'com.omniai.app.WakeTrialService' in s]
+    if len(wake) != 1 or not re.search(r'android:exported[^\n]*=\(type 0x12\)0x0', wake[0]):
+        sys.exit("Wake trial must be non-exported.")
+    if not re.search(r'android:foregroundServiceType[^\n]*=\(type 0x11\)0x80', wake[0]):
+        sys.exit("Wake trial must declare only microphone foreground type.")
+    tile = [s for s in services if 'com.omniai.app.OmniaiVoiceTile' in s]
+    if len(tile) != 1 or 'android.permission.BIND_QUICK_SETTINGS_TILE' not in tile[0]:
+        sys.exit("Voice tile must be protected by Android's system binding permission.")
+    for name, permission in {
+        "OmniaiVoiceService": "BIND_VOICE_INTERACTION",
+        "OmniaiVoiceSessionService": "BIND_VOICE_INTERACTION",
+        "OmniaiRecognitionBridge": "BIND_SPEECH_RECOGNITION_SERVICE",
+    }.items():
+        matches = [item for item in services if f'com.omniai.app.{name}"' in item]
+        if len(matches) != 1 or f'android.permission.{permission}' not in matches[0]:
+            sys.exit(f"Assistant service missing or unprotected: {name}")
     print(f"Verified {len(actual)} permissions in {package} and no sensitive service bindings.")
 
 

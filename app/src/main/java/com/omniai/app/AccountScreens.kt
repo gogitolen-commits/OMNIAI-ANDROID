@@ -35,7 +35,15 @@ private val routineShortcuts = listOf(
 )
 
 internal fun MainActivity.memoryScreen() {
-    label("Mémoire", large = true)
+    val account = owner
+    toggle("Mémoire activée",cloud.settings().memory) {
+        cloud.saveSettings(account,cloud.settings(account).copy(memory = it))
+        render()
+    }
+    panel.getChildAt(panel.childCount-1).apply {
+        background = neonPanel(16,strong = true)
+        setPadding(dp(18),dp(24),dp(18),dp(24))
+    }
     label(if (cloud.settings().memory) "Pour mémoriser depuis une conversation, écris « Souviens-toi que… »."
         else "L’assistant n’utilise pas la mémoire. Tu peux consulter et modifier les souvenirs ici.")
     button("Ajouter un souvenir", primary = true) { editMemory(null) }
@@ -51,8 +59,12 @@ internal fun MainActivity.memoryScreen() {
     }
     memories.forEach { row ->
         val value = row.data
-        label(categories[value.optString("category")] ?: "Général", strong = true)
-        label(value.getString("content"), selectable = true)
+        label(categories[value.optString("category")] ?: "Général", strong = true).setTextColor(Palette.accent)
+        label(value.getString("content"), selectable = true).apply {
+            background = neonPanel(14)
+            setTextColor(Palette.text)
+            setPadding(dp(16),dp(16),dp(16),dp(16))
+        }
         button("Modifier le souvenir") { editMemory(row) }
         button("Effacer le souvenir") { removeRow(row, "Effacer ce souvenir ?") }
         gap()
@@ -114,8 +126,12 @@ internal fun routineAction(last: VoiceCommand): String? = when (last) {
 }
 
 internal fun MainActivity.routinesScreen() {
-    label("Routines", large = true)
-    label("Enchaîne des réglages de volume et des pauses, puis ouvre une application, un réglage ou la carte. Exécute la routine ici ou demande-la par son nom.")
+    label("Mes routines", large = true).apply {
+        background = Dawn()
+        clipToOutline = true
+        setPadding(dp(18),dp(90),dp(18),dp(16))
+    }
+    gap()
     button("Ajouter une routine", primary = true) { editRoutine(null, null) }
     val commands = db.list(owner, CloudTable.COMMANDS).associateBy { it.id }
     val routines = db.list(owner, CloudTable.AUTOMATIONS)
@@ -125,11 +141,19 @@ internal fun MainActivity.routinesScreen() {
         label(row.data.getString("name"), strong = true)
         label((command?.data?.optString("label") ?: "Action indisponible") +
             if (row.data.optBoolean("enabled")) "" else " · Désactivée")
-        row.data.optJSONObject("schedule")?.optString("time")?.takeIf { it.isNotEmpty() }?.let { label("Repère quotidien · $it") }
+        row.data.optJSONObject("schedule")?.optString("time")?.takeIf { it.isNotEmpty() }?.let {
+            label(if (DailyRoutineReminder.enabled(this, row.id) && row.data.optBoolean("enabled"))
+                "Notification quotidienne · $it (horaire approximatif)" else "Repère quotidien · $it · notification inactive")
+        }
+        command?.let { routineSteps(it.data) }?.let { steps ->
+            label(steps.mapIndexed { index, step -> "${index + 1}. ${TaskPlan.label(TaskStep.Android(step))}" }.joinToString("\n"))
+        }
         if (command != null && routineSteps(command.data) != null && row.data.optBoolean("enabled")) {
-            button("Exécuter la routine") {
-                if (owner == row.owner) startActivity(Intent(this, VoiceToolActivity::class.java)
-                    .putExtra("routine_id", row.id))
+        button("Exécuter la routine", primary = true) {
+                if (owner == row.owner) confirm("Exécuter cette routine ? Vérifie les étapes ci-dessus.") {
+                    if (owner == row.owner) startActivity(Intent(this, VoiceToolActivity::class.java)
+                        .putExtra("routine_id", row.id))
+                }
             }
         }
         if (command != null) button("Modifier la routine") { editRoutine(row, command) }
@@ -179,6 +203,12 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
             return@saveDialog false
         }
         if (account != owner) return@saveDialog true
+        if (db.list(account, CloudTable.AUTOMATIONS).any {
+                it.id != existing?.id && VoiceCommands.normalize(it.data.optString("name")) == VoiceCommands.normalize(title)
+            }) {
+            name.error = "Ce nom est déjà utilisé par une routine"
+            return@saveDialog false
+        }
         val script = steps.text.toString().trim()
         val shortcut = routineShortcuts[action.selectedItemPosition]
         val selectedAction = if (script.isEmpty()) shortcut.id else parseRoutineSteps(script)?.lastOrNull()?.let(::routineAction)
@@ -186,7 +216,7 @@ private fun MainActivity.editRoutine(existing: LocalRow?, command: LocalRow?) {
             steps.error = "Utilise le volume, des pauses de 30 s au total et une seule ouverture à la fin"
             return@saveDialog false
         }
-        val commandData = rowData().put("parameters", JSONObject().put("steps", script))
+        val commandData = (command?.let(LocalRow::copyData) ?: rowData()).put("parameters", JSONObject().put("steps", script))
             .put("label", script.ifEmpty { shortcut.title }.take(200)).put("action", selectedAction)
         val schedule = JSONObject()
         if (clock.isNotEmpty()) schedule.put("time", clock)
@@ -266,7 +296,8 @@ private fun MainActivity.newReminder() {
 
 internal fun MainActivity.historyScreen() {
     label("Historique des actions Android", large = true)
-    val rows = db.list(owner, CloudTable.ACTION_LOGS)
+    val rows = db.list(owner, CloudTable.ACTION_LOGS).sortedByDescending { it.data.optString("created_at") }
+    label("Les ouvertures et brouillons sont des demandes transmises à Android, pas des confirmations d’envoi.")
     if (rows.isEmpty()) label("Aucune action Android enregistrée.")
     rows.forEach { row ->
         val action = row.data.optString("action")
@@ -274,7 +305,7 @@ internal fun MainActivity.historyScreen() {
             ?: if (action == "settings") "Paramètres Android" else action
         label(name, strong = true)
         val state = when (row.data.optString("status")) {
-            "completed" -> "Ouverture demandée à Android"
+            "completed" -> if (action == "volume" || action == "reminder") "Action enregistrée" else "Demande transmise à Android"
             "failed" -> "Échec"
             "cancelled" -> "Annulée"
             else -> "Demandée"

@@ -1,7 +1,6 @@
 package com.omniai.app
 
 import android.app.Activity
-import android.app.role.RoleManager
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -60,6 +59,8 @@ class MainActivity : Activity() {
         var sending = false
         var generatingLocally = false
         var task: AssistantOperation? = null
+        var streamChat: Pair<String, String>? = null
+        var streamText = ""
         var image: java.io.File? = null
         val visualTurns = mutableListOf<Pair<String, String>>()
         var imageLoad = 0
@@ -69,6 +70,7 @@ class MainActivity : Activity() {
     private val sending get() = assistantState.sending
     private val generatingLocally get() = assistantState.generatingLocally
     private var chatFeedback: ChatFeedback? = null
+    private var streamView: TextView? = null
     private var displayedModelState: List<Any?>? = null
     private var chatCount = 80
     private var speech: TextToSpeech? = null
@@ -111,12 +113,13 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val settingsRequested = intent.getBooleanExtra("voice_settings", false) ||
             intent.getBooleanExtra("voice_preferences", false) ||
-            intent.getBooleanExtra("open_routines", false)
+            intent.getBooleanExtra("open_routines", false) ||
+            intent.getBooleanExtra("open_text_chat", false)
         if (savedInstanceState == null && !settingsRequested) {
             openVoiceHome()
             return
         }
-        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("android", "account") } ?: "account"
+        tab = savedInstanceState?.getString("tab")?.takeIf { it in setOf("assistant", "android", "account") } ?: "account"
         page = savedInstanceState?.getString("page").orEmpty()
         photoOutput = savedInstanceState?.getString("camera_file")?.let({ java.io.File(it) })
         allChats = savedInstanceState?.getBoolean("allChats") ?: false
@@ -132,6 +135,10 @@ class MainActivity : Activity() {
         if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("open_routines", false)) {
             tab = "account"
             page = "routines"
+        }
+        if (!firstRun && savedInstanceState == null && intent.getBooleanExtra("open_text_chat", false)) {
+            tab = "assistant"
+            page = ""
         }
         conversation = savedInstanceState?.getString("conversation")
         draft = savedInstanceState?.getString("draft").orEmpty()
@@ -149,7 +156,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (page == "access" && cloud.ready) render()
+        if (cloud.ready && (page == "access" || tab == "android")) render()
     }
 
     override fun onStop() {
@@ -182,6 +189,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (assistantState.activity === this) assistantState.activity = null
         if (!isChangingConfigurations) {
+            cancelAssistantRequest()
             clearVisual()
             photoOutput?.delete()
         }
@@ -209,6 +217,7 @@ class MainActivity : Activity() {
         if (isDestroyed || isFinishing) return
         displayedOwner = owner
         composer = null
+        streamView = null
         statusView = null
         observedSettings = null
         val chat = if (cloud.ready && tab == "assistant") {
@@ -228,10 +237,7 @@ class MainActivity : Activity() {
         if (chat != null) root.addView(chatHeader(chat), -1, -2)
         else if (cloud.ready && !firstRun) {
             root.addView(brandHeader(), -1, -2)
-            root.addView(navigation(), LinearLayout.LayoutParams(-1, -2).apply {
-                marginStart = dp(16)
-                marginEnd = dp(16)
-            })
+
         }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -252,6 +258,7 @@ class MainActivity : Activity() {
             else -> assistantHome()
         }
         if (chat != null) addComposer(chat)
+        if (cloud.ready && !firstRun) root.addView(navigation(), -1, -2)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
         if (bottom && chat != null) scroll.post { scroll.scrollTo(0, panel.height) }
@@ -259,48 +266,48 @@ class MainActivity : Activity() {
 
     private fun brandHeader() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(15), dp(8), dp(16), dp(12))
-        addView(OmniaiMark(this@MainActivity), dp(56), dp(54))
-        val name = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(4), 0)
-            val wordmark = android.text.SpannableString("OMNIAI").apply {
-                setSpan(android.text.style.ForegroundColorSpan(Palette.cyan), 4, 6, 0)
+        setPadding(dp(10),dp(4),dp(10),dp(4))
+        val nested = page.isNotEmpty() || allChats || tab == "android"
+        addView(iconButton(if (nested) Icon.BACK else Icon.MENU,"Navigation") {
+            when {
+                allChats -> openTextChat()
+                nested -> switchTab("account")
+                tab == "assistant" -> { allChats = true; render() }
+                else -> switchTab("android")
             }
-            addView(displayText("", 26f, Palette.text, medium = true).apply { text = wordmark })
-            addView(displayText("Assistant intelligent", 12f))
+        },dp(48),dp(48))
+        val heading = when {
+            allChats -> "Conversations"
+            tab == "assistant" -> "Chat"
+            tab == "android" -> "Android"
+            page == "memory" -> "Mémoire"
+            page == "routines" -> "Routines"
+            page == "local_ai" -> "IA locale"
+            else -> "Mon espace"
         }
-        addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(iconButton(Icon.SETTINGS, "Réglages et commandes Android") { switchTab("android") }, dp(44), dp(44))
-        addView(iconButton(Icon.ACCOUNT, "Mon compte") { switchTab("account") },
-            LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(7) })
+        addView(displayText(heading,19f,Palette.text,true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0,-2,1f))
+        if (tab == "assistant") addView(iconButton(Icon.PLUS,"Nouvelle conversation") {
+            allChats = false
+            openConversation()
+        },dp(48),dp(48))
+        else addView(iconButton(Icon.SETTINGS,"Autorisations") { switchTab("account"); showPage("access") },dp(48),dp(48))
     }
 
-    private fun navigation() = LinearLayout(this).apply {
-        setPadding(dp(3), dp(3), dp(3), dp(3))
-        background = neonPanel(26)
-        val sections = listOf(
-            Triple("assistant", "Vocal", Icon.MIC),
-            Triple("android", "Android", Icon.ANDROID),
-            Triple("account", "Compte", Icon.ACCOUNT)
-        )
-        sections.forEach { (id, name, icon) ->
-            val active = tab == id
-            val item = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER
-                contentDescription = name
-                isSelected = active
-                isFocusable = true
-                if (active) background = neonPanel(22, selected = true)
-                addView(Glyph(this@MainActivity, icon, if (active) Palette.cyan else Palette.text), dp(19), dp(19))
-                addView(displayText(name, 13f, Palette.text, active).apply {
-                    setPadding(dp(6), 0, 0, 0)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-                setOnClickListener { switchTab(id) }
-            }
-            addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
+    private fun navigation() = bottomTabs(this, if (tab == "assistant") 1 else 3) { index ->
+        when (index) {
+            0 -> openVoiceHome()
+            1 -> if (tab != "assistant" || allChats) openTextChat()
+            2 -> openImageStudio()
+            3 -> switchTab("account")
         }
+    }
+
+    private fun openTextChat() {
+        if (firstRun) return
+        tab = "assistant"
+        page = ""
+        allChats = false
+        render()
     }
 
     private fun openVoiceHome() {
@@ -328,22 +335,54 @@ class MainActivity : Activity() {
     }
 
     private fun clearConversation() {
+        cancelAssistantRequest()
         clearVisual()
         conversation = null
         draft = ""
         chatCount = 80
     }
 
+    private fun pinKey(row: LocalRow) = "pin_${row.owner}_${row.id}"
+    private fun pinned(row: LocalRow) = localConfig.getBoolean(pinKey(row),false)
+
     private fun assistantHome() {
-        val conversations = db.list(owner, CloudTable.CONVERSATIONS)
+        val conversations = db.list(owner, CloudTable.CONVERSATIONS).sortedByDescending { pinned(it) }
         if (allChats) {
-            label("Toutes les conversations", large = true)
-            button("Nouvelle conversation", primary = true) { openConversation() }
+            
             if (conversations.isEmpty()) label("Aucune conversation.")
-            else conversations.forEach { conversationRow(it) }
+            else {
+                val query = field("Rechercher", maxLength = 100)
+                val account = owner
+                val last = db.list(account, CloudTable.MESSAGES)
+                    .groupBy { it.data.optString("conversation_id") }
+                val rows = mutableListOf<Pair<LocalRow, View>>()
+                val headings = mutableListOf<View>()
+                val empty = label("Aucun résultat.").apply { visibility = View.GONE }
+                query.doAfterTextChanged {
+                    if (owner != account) return@doAfterTextChanged
+                    val term = VoiceCommands.normalize(query.text.toString())
+                    headings.forEach { it.visibility = if (term.isBlank()) View.VISIBLE else View.GONE }
+                    for ((row, view) in rows) {
+                        val match = term.isBlank() || VoiceCommands.normalize(row.data.optString("title")).contains(term) ||
+                            last[row.id].orEmpty().any { VoiceCommands.normalize(it.data.optString("content")).contains(term) }
+                        view.visibility = if (match) View.VISIBLE else View.GONE
+                    }
+                    empty.visibility = if (rows.none { it.second.visibility == View.VISIBLE }) View.VISIBLE else View.GONE
+                }
+                var group: Boolean? = null
+                for (row in conversations) {
+                    if (group != pinned(row)) {
+                        group = pinned(row)
+                        headings.add(label(if (group == true) "Épinglées" else "Récentes",strong = true))
+                    }
+                    conversationRow(row, last[row.id]?.firstOrNull()?.data?.optString("content"))
+                    rows.add(row to panel.getChildAt(panel.childCount - 1))
+                }
+            }
             return
         }
-        label("Que puis-je faire pour toi ?", large = true)
+        panel.addView(OmniaiMark(this), -1, dp(92))
+        label("Que puis-je faire pour toi ?", large = true).gravity = Gravity.CENTER
         panel.addView(composerCard(null), LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(10)
             bottomMargin = dp(16)
@@ -355,9 +394,9 @@ class MainActivity : Activity() {
         else conversations.take(3).forEach { conversationRow(it) }
     }
 
-    private fun conversationRow(row: LocalRow) {
-        val preview = messages(row.owner, row.id).lastOrNull()?.data?.optString("content")
-        rowButton(row.data.getString("title"), Icon.CHAT, preview) {
+    private fun conversationRow(row: LocalRow, preview: String? =
+        messages(row.owner, row.id).lastOrNull()?.data?.optString("content")) {
+        rowButton(row.data.getString("title"), if (pinned(row)) Icon.PIN else Icon.CHAT, preview) {
             clearConversation()
             conversation = row.id
             render(bottom = true)
@@ -420,9 +459,11 @@ class MainActivity : Activity() {
         setPadding(dp(12), dp(4), dp(12), dp(7))
         addView(iconButton(Icon.BACK, "Toutes les conversations") {
             clearConversation()
+            allChats = true
             render()
         }, dp(48), dp(48))
         addView(displayText(chat.data.getString("title"), 18f, Palette.text, medium = true).apply {
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(12), 0, dp(8), 0)
@@ -430,10 +471,18 @@ class MainActivity : Activity() {
         val menu = iconButton(Icon.MORE, "Options de la conversation") {}
         menu.setOnClickListener {
             PopupMenu(this@MainActivity, menu, Gravity.END).apply {
+                val pin = this.menu.add(if (pinned(chat)) "Désépingler" else "Épingler")
                 this.menu.add("Supprimer la conversation")
                 setOnMenuItemClickListener {
+                    if (it == pin) {
+                        val value = !pinned(chat)
+                        localConfig.edit().putBoolean(pinKey(chat),value).apply()
+                        notice(if (value) "Conversation épinglée" else "Conversation désépinglée")
+                        return@setOnMenuItemClickListener true
+                    }
                     confirm("Supprimer cette conversation et ses messages ?") {
                         if (owner == chat.owner) {
+                            localConfig.edit().remove(pinKey(chat)).apply()
                             db.remove(chat)
                             cloud.changed(chat.owner)
                             clearConversation()
@@ -461,16 +510,60 @@ class MainActivity : Activity() {
             render()
         }
         messages.takeLast(chatCount).forEach { appendBubble(it) }
+        if (assistantState.streamChat == (chat.owner to chat.id) && sending && generatingLocally) {
+            streamView = displayText(assistantState.streamText.ifBlank { "Préparation de la réponse locale…" }, 16f, Palette.text).apply {
+                background = rounded(Palette.surface, 18)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setLineSpacing(dp(4).toFloat(), 1f)
+                maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
+                setTextIsSelectable(false)
+            }.also { bubble ->
+                panel.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.START
+                    topMargin = dp(7)
+                    bottomMargin = dp(5)
+                })
+            }
+        }
+        val creationMessage = messages.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content")
+        if (creationMessage != null && imageCreationRequest(creationMessage) != null) {
+            button("Ouvrir le Studio images") {
+                openImageStudio(if (imageCreationRequest(creationMessage) == ImageCreationRequest.PHOTOREALISTIC)
+                    photoPromptFromRequest(creationMessage) else null)
+            }
+        }
         showVisualTurns()
         val feedback = chatFeedback?.takeIf { it.conversation == chat.id }
         val lastIsUser = messages.lastOrNull()?.data?.optString("role") == "user"
         val retryAt = if (lastIsUser || feedback?.retryAfterNotice == true) {
             messages.indexOfLast { it.data.optString("role") == "user" }
         } else -1
-        if (!sending && retryAt >= 0 && (localAi.ready || allowCloudReplies() || useAppsScript() ||
+        if (!sending && retryAt >= 0 && (localAi.canGenerate || allowCloudReplies() || useAppsScript() ||
                 KnowledgeSearch.query(messages[retryAt].data.optString("content")) != null)) {
             button("Demander une réponse au dernier message") {
                 sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt))
+            }
+            if (feedback?.offerServer == true && allowCloudReplies()) {
+                button("Essayer le moteur en ligne · Supabase") {
+                    confirm("Envoyer cette demande et son contexte pertinent au serveur OMNIAI ? Les souvenirs sont inclus uniquement si la mémoire est activée. Aucun envoi automatique en cas d’échec local.") {
+                        if (!sending && owner == chat.owner && allowCloudReplies() && conversation == chat.id)
+                            sendToAssistant(chat, messages[retryAt].data.getString("content"), messages.take(retryAt), preferServer = true)
+                    }
+                }
+            }
+        }
+        if (!sending && !lastIsUser && assistantState.image == null && creationMessage != null &&
+            creationMessage.length <= SERVER_CHAT_MESSAGE_LIMIT && allowCloudReplies() &&
+            MemoryRecall.explicitMemory(creationMessage) == null && imageCreationRequest(creationMessage) == null &&
+            mediaMode(creationMessage) == null && KnowledgeSearch.query(creationMessage) == null &&
+            Calculator.answer(creationMessage) == null) {
+            button("Deuxième avis en ligne · message seul") {
+                confirm("Envoyer le dernier message à Supabase et au moteur configuré, sans joindre l’historique ni les souvenirs ? La synchronisation du compte reste indépendante.") {
+                    if (!sending && owner == chat.owner && conversation == chat.id && allowCloudReplies() &&
+                        this@MainActivity.messages(chat.owner, chat.id).lastOrNull()?.id == messages.lastOrNull()?.id) {
+                        sendToAssistant(chat, creationMessage, emptyList(), preferServer = true, isolated = true)
+                    }
+                }
             }
         }
     }
@@ -498,14 +591,21 @@ class MainActivity : Activity() {
     private fun appendBubble(message: LocalRow) {
         val fromUser = message.data.optString("role") == "user"
         val bubble = displayText(message.data.getString("content"), 16f, Palette.text).apply {
-            background = rounded(if (fromUser) Palette.elevated else Palette.surface, 18)
+            if (fromUser) {
+                background = rounded(Palette.accent, 18)
+                setTextColor(Palette.onAccent)
+            } else setLinkTextColor(Palette.accent)
             setPadding(dp(14), dp(11), dp(14), dp(11))
             setLineSpacing(dp(4).toFloat(), 1f)
             maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
             setTextIsSelectable(true)
             if (!fromUser) Linkify.addLinks(this, Linkify.WEB_URLS)
         }
-        panel.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+        val messageView: View = if (fromUser) bubble else LinearLayout(this).apply {
+            addView(OmniaiMark(this@MainActivity), LinearLayout.LayoutParams(dp(36),dp(36)).apply { topMargin = dp(6) })
+            addView(bubble,-2,-2)
+        }
+        panel.addView(messageView, LinearLayout.LayoutParams(-2, -2).apply {
             gravity = if (fromUser) Gravity.END else Gravity.START
             topMargin = dp(7)
             bottomMargin = dp(5)
@@ -546,6 +646,25 @@ class MainActivity : Activity() {
                 }, dp(48), dp(48))
             }
             footer.addView(preview, -1, -2)
+            footer.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                fun option(title: String, request: String) {
+                    addView(Button(this@MainActivity).apply {
+                        text = title
+                        isAllCaps = false
+                        setTextColor(Palette.text)
+                        backgroundTintList = null
+                        background = pressedSurface(Palette.elevated, 14)
+                        isEnabled = !sending
+                        setOnClickListener { sendVisual(file, request) }
+                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                        marginStart = dp(3)
+                        marginEnd = dp(3)
+                    })
+                }
+                option("Lire le texte", "Lis le texte visible sur cette image.")
+                option("Décrire l’image", "Décris cette image.")
+            }, -1, -2)
         }
         val controls = LinearLayout(this).apply {
             gravity = Gravity.BOTTOM
@@ -564,10 +683,7 @@ class MainActivity : Activity() {
         val wasSending = sending
         controls.addView(iconButton(Icon.SEND, if (wasSending) "Arrêter la réponse" else "Envoyer", primary = true) {
             if (wasSending) {
-                assistantState.task?.cancel()
-                assistantState.task = null
-                assistantState.sending = false
-                assistantState.generatingLocally = false
+                cancelAssistantRequest()
                 render(bottom = true)
                 return@iconButton
             }
@@ -584,8 +700,14 @@ class MainActivity : Activity() {
                 } else if (chat == null) openConversation(message) else submit(chat, message)
             }
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
+        val tools = LinearLayout(this).apply {
+            visibility = View.GONE
+        }
+        controls.addView(iconButton(Icon.PLUS,"Pièces jointes et micro") {
+            tools.visibility = if (tools.visibility == View.GONE) View.VISIBLE else View.GONE
+        },0,LinearLayout.LayoutParams(dp(44),dp(48)))
         footer.addView(controls, -1, -2)
-        footer.addView(LinearLayout(this).apply {
+        footer.addView(tools.apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(iconButton(Icon.PHOTO, "Joindre une image") {
                 runCatching { startActivityForResult(imagePicker(), CHAT_IMAGE) }
@@ -596,6 +718,8 @@ class MainActivity : Activity() {
                     .onFailure { notice("L’application Appareil photo est indisponible.") }
             }.apply { isEnabled = !sending }, dp(44), dp(46))
             addView(iconButton(Icon.FOLDER, "Analyser un document") { openDocumentAnalysis() }, dp(44), dp(46))
+            addView(iconButton(Icon.SPARK, "Ouvrir le Studio images") { openImageStudio() }
+                .apply { isEnabled = !sending }, dp(44), dp(46))
             addView(Space(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(iconButton(Icon.MIC, "Ouvrir le mode vocal", primary = true) {
                 startActivity(Intent(this@MainActivity, VoiceToolActivity::class.java).apply {
@@ -613,12 +737,12 @@ class MainActivity : Activity() {
         displayedModelState = modelState()
         val mode = when {
             localAi.isDownloading && assistantState.image != null -> localAi.status ?: "Téléchargement du modèle…"
-            assistantState.image != null && !localAi.visionReady -> "Activer la vision locale"
+            assistantState.image != null && !localAi.canLook -> "Activer la vision locale"
             generatingLocally -> "Chargement du modèle et génération sur l’appareil…"
             sending -> "Réponse en cours…"
             chat != null && chatFeedback?.conversation == chat.id -> chatFeedback?.message.orEmpty()
             useAppsScript() -> "Réponses via Google Apps Script"
-            localAi.ready -> "IA sur l’appareil"
+            localAi.canGenerate -> "IA sur l’appareil"
             owner == GUEST && localAi.supported -> "Installer le modèle IA local"
             owner == GUEST -> "Mode local · Ouvrir le compte"
             allowCloudReplies() -> "Réponses via Supabase"
@@ -629,7 +753,7 @@ class MainActivity : Activity() {
             if (!sending && localAi.supported) {
                 setTextColor(Palette.cyan)
                 setOnClickListener {
-                    if (assistantState.image != null && !localAi.visionReady && !localAi.isDownloading) sendVisual(assistantState.image!!, "")
+                    if (assistantState.image != null && !localAi.canLook && !localAi.isDownloading) sendVisual(assistantState.image!!, "")
                     else openLocalAi()
                 }
             } else if (!sending && owner == GUEST && !useAppsScript()) {
@@ -640,13 +764,26 @@ class MainActivity : Activity() {
         return footer
     }
 
+    private fun openImageStudio(photoPrompt: String? = null) {
+        if (!sending) startActivity(Intent(this, ImageStudioActivity::class.java).apply {
+            if (photoPrompt != null) putExtra("photo_prompt", photoPrompt)
+        })
+    }
+
+    private fun cancelAssistantRequest() {
+        assistantState.task?.cancel()
+        assistantState.task = null
+        assistantState.sending = false
+        assistantState.generatingLocally = false
+        assistantState.streamChat = null
+        assistantState.streamText = ""
+        streamView = null
+    }
+
     private fun clearVisual() {
         assistantState.imageLoad++
         assistantState.image?.let {
-            assistantState.task?.cancel()
-            assistantState.task = null
-            assistantState.sending = false
-            assistantState.generatingLocally = false
+            cancelAssistantRequest()
             it.delete()
         }
         assistantState.image = null
@@ -684,19 +821,25 @@ class MainActivity : Activity() {
     }
 
     private fun sendVisual(file: java.io.File, question: String) {
-        if (!localAi.visionReady) {
+        if (sending) return
+        val onlyText = isImageTextRequest(VoiceCommands.normalize(question))
+        if (!onlyText && !localAi.canLook) {
+            if (!localAi.profile.supportsVision) {
+                notice("Heretic fonctionne en texte seul. Pour les images, installe la vision du modèle léger.")
+                openLocalAi()
+                return
+            }
             confirm("Installer la vision locale ? Téléchargement : ${if (localAi.ready) localAi.profile.projectorMb else localAi.profile.modelMb + localAi.profile.projectorMb} Mo. Les images restent sur ton appareil.") {
                 localAi.download(vision = true)
                 render(bottom = true)
             }
             return
         }
-        if (sending) return
         draft = ""
         val previous = visualHistory(assistantState.visualTurns)
         assistantState.sending = true
-        assistantState.generatingLocally = true
-        assistantState.task = localAi.look(file, visionQuestion(question, previous)) { result ->
+        assistantState.generatingLocally = !onlyText
+        val finished: (Result<String>) -> Unit = { result ->
             assistantState.sending = false
             assistantState.generatingLocally = false
             assistantState.task = null
@@ -708,6 +851,8 @@ class MainActivity : Activity() {
             }
             assistantState.activity?.render(bottom = true)
         }
+        assistantState.task = if (onlyText) localAi.recognizeImageText(file, finished)
+            else localAi.look(file, visionQuestion(question, previous), finished)
         render(bottom = true)
     }
 
@@ -763,9 +908,26 @@ class MainActivity : Activity() {
         sendToAssistant(chat, message, prior)
     }
 
-    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>) {
+    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>, preferServer: Boolean = false, isolated: Boolean = false) {
         if (sending) return
         chatFeedback = null
+        if (owner != chat.owner || (preferServer && !allowCloudReplies())) return
+        mediaMode(message)?.let { mode ->
+            appendReply(chat, "Vérifie la consigne et la disponibilité du moteur dans le Studio.")
+            render(bottom = true)
+            startActivity(mediaIntent(this, mode, message))
+            return
+        }
+        imageCreationRequest(message)?.let { request ->
+            appendReply(chat, imageCreationReply(request))
+            render(bottom = true)
+            when (request) {
+                ImageCreationRequest.PHOTOREALISTIC -> openImageStudio(photoPromptFromRequest(message))
+                ImageCreationRequest.STUDIO, ImageCreationRequest.ILLUSTRATION -> openImageStudio()
+                ImageCreationRequest.UNSPECIFIED -> Unit
+            }
+            return
+        }
         val prefs = cloud.settings(chat.owner)
         Calculator.answer(message)?.let {
             appendReply(chat, it)
@@ -782,14 +944,24 @@ class MainActivity : Activity() {
             } else searchWikipedia(chat, query, prefs.language)
             return
         }
-        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
+        val memories = if (!isolated && prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
             prior.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content").orEmpty())
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
-        val localReply = { localAssistantReply(message, recalled, prefs.language) }
-        val external = useAppsScript()
-        if (localAi.ready && !external) {
-            generateLocalReply(chat, message, prior, recalled, prefs.language)
+        val chatLanguage = resolveTextLanguage(prefs.language, localConfig.getString("text_language_${chat.owner}", null))
+        val localReply = { localAssistantReply(message, recalled, chatLanguage) }
+        val external = useAppsScript() && !preferServer
+        val local = localAi.canGenerate && !external && !preferServer
+        val limit = if (local) LOCAL_CHAT_MESSAGE_LIMIT else SERVER_CHAT_MESSAGE_LIMIT
+        if (message.length > limit) {
+            val reason = "Demande de ${message.length} caractères ; ce moteur accepte $limit caractères par message. Découpe le texte en plusieurs parties pour éviter une réponse incomplète."
+            appendReply(chat, reason)
+            chatFeedback = ChatFeedback(chat.id, "Demande trop longue · aucun envoi au moteur", retryAfterNotice = true, offerServer = local && allowCloudReplies() && message.length <= SERVER_CHAT_MESSAGE_LIMIT)
+            render(bottom = true)
+            return
+        }
+        if (local) {
+            generateLocalReply(chat, message, prior, recalled, chatLanguage)
             return
         }
         if (!external && (chat.owner == GUEST || !allowCloudReplies())) {
@@ -813,16 +985,19 @@ class MainActivity : Activity() {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
                     result.onSuccess { answer ->
                         when (answer.limitation) {
-                            "model_not_configured" -> explainMissingModel(chat)
+                            "model_not_configured" -> {
+                                appendReply(chat, answer.reply)
+                                chatFeedback = ChatFeedback(chat.id, "Supabase · Aucun modèle configuré", retryAfterNotice = true)
+                            }
                             "model_unavailable" -> {
-                                appendReply(chat, "Le modèle du serveur est temporairement indisponible. Tu peux relancer ta demande.")
+                                appendReply(chat, answer.reply)
                                 chatFeedback = ChatFeedback(chat.id, "Le modèle IA est temporairement indisponible.", retryAfterNotice = true)
                             }
                             else -> {
                                 appendReply(chat, answer.reply)
                                 if (answer.mode == "fallback") {
-                                    chatFeedback = ChatFeedback(chat.id, "Supabase · Réponse de base")
-                                }
+                                    chatFeedback = ChatFeedback(chat.id, "Supabase · Réponse de base, sans modèle")
+                                } else chatFeedback = ChatFeedback(chat.id, if (external) "Google Apps Script · Réponse en ligne" else if (answer.ara) "Qwen4 ARA · En ligne" else "Supabase · Réponse du modèle en ligne")
                             }
                         }
                     }.onFailure {
@@ -847,12 +1022,12 @@ class MainActivity : Activity() {
                 main.post { finishReply(result) }
             }
         } else {
-            val payload = assistantPayload(message, prior, memories, prefs.language)
+            val payload = assistantPayload(message, prior, memories, chatLanguage)
             cloud.askAssistant(chat.owner, payload, task, finishReply)
         }
     }
 
-    private data class ChatFeedback(val conversation: String, val message: String, val retryAfterNotice: Boolean = false)
+    private data class ChatFeedback(val conversation: String, val message: String, val retryAfterNotice: Boolean = false, val offerServer: Boolean = false)
 
     private fun searchWikipedia(chat: LocalRow, query: String, language: String) {
         val task = AssistantOperation()
@@ -894,22 +1069,42 @@ class MainActivity : Activity() {
         val turns = prior.map { LocalAiTurn(it.data.optString("role"), it.data.optString("content")) }
         assistantState.sending = true
         assistantState.generatingLocally = true
+        assistantState.streamChat = chat.owner to chat.id
+        assistantState.streamText = ""
         render(bottom = true)
-        assistantState.task = localAi.generate(localAiPrompt(message, turns, memories, language), 192) { result ->
+        lateinit var request: AssistantOperation
+        request = localAi.generateStreaming(localAiPrompt(message, turns, memories, language), chatTokenBudget(message), { partial ->
+            if (assistantState.task === request && !request.canceled && cloud.owner == chat.owner) {
+                // Preview is transient; only the final successful reply is saved or synchronized.
+                assistantState.streamText = partial.take(32_000)
+                assistantState.activity?.let { activity ->
+                    if (!activity.isDestroyed && !activity.isFinishing && activity.tab == "assistant" && activity.conversation == chat.id) {
+                        activity.streamView?.text = assistantState.streamText
+                    }
+                }
+            }
+        }) { result ->
+            if (assistantState.task !== request || request.canceled) return@generateStreaming
             assistantState.task = null
             assistantState.generatingLocally = false
             assistantState.sending = false
+            assistantState.streamChat = null
+            assistantState.streamText = ""
             (assistantState.activity ?: this).run {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
-                    result.onSuccess { appendReply(chat, it) }.onFailure {
+                    result.onSuccess {
+                        appendReply(chat, it)
+                        chatFeedback = ChatFeedback(chat.id, "IA locale · " + (localAi.lastInferenceProfile?.title ?: localAi.profile.title))
+                    }.onFailure {
                         val simple = localAssistantReply(message, memories, language)
                         appendReply(chat, simple ?: "Le modèle n’a pas pu répondre. Tu peux relancer la demande.")
-                        chatFeedback = ChatFeedback(chat.id, "Erreur de génération locale · Relance possible", retryAfterNotice = true)
+                        chatFeedback = ChatFeedback(chat.id, "Erreur de génération locale · Relance possible", retryAfterNotice = true, offerServer = allowCloudReplies())
                     }
                 }
                 render(bottom = tab == "assistant" && conversation == chat.id)
             }
         }
+        assistantState.task = request
     }
 
     private fun modelState(): List<Any?> = listOf(localAi.profile, localAi.ready, localAi.visionReady, localAi.isDownloading, localAi.status)
@@ -922,21 +1117,51 @@ class MainActivity : Activity() {
 
     private fun localAiScreen() {
         displayedModelState = modelState()
-        label("IA locale", large = true)
+        label("Sur ce téléphone", large = true)
+        val disk = android.os.StatFs(filesDir.absolutePath)
+        val free = disk.availableBytes
+        val total = disk.totalBytes.coerceAtLeast(1L)
+        label("Stockage libre   ·   " + android.text.format.Formatter.formatFileSize(this,free))
+        panel.addView(android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
+            progress = ((total-free)*100/total).toInt()
+            contentDescription = "Stockage utilisé · $progress %"
+        }, -1, dp(12))
         val chosen = localAi.profile
         label("Modèle actif : " + chosen.title, strong = true)
-        label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
-        localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
-        localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
-        LocalModelProfile.values().forEach { profile ->
-            val mode = if (profile == LocalModelProfile.LIGHT) "Léger" else "Avancé"
+        LocalModelProfile.values().sortedByDescending { it == chosen }.forEach { profile ->
+            val mode = when (profile) {
+                LocalModelProfile.LIGHT -> "Léger"
+                LocalModelProfile.ADVANCED -> "Avancé"
+                LocalModelProfile.HERETIC -> "Texte seul"
+            }
             val installed = if (localAi.installed(profile)) " · installé" else ""
-            button("$mode · ${profile.title}$installed", primary = chosen == profile) {
+            button("${profile.title}  ·  ${profile.modelMb} Mo  ·  $mode$installed", primary = chosen == profile) {
                 if (localAi.selectProfile(profile)) render()
                 else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
             }
         }
-        label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
+        if (localAi.supported) {
+            label("RAM disponible maintenant : ${localAi.availableMemoryMiB()} Mio (estimation Android).")
+            val recommended = localAi.recommendedProfile()
+            val visionRecommended = localAi.recommendedProfile(vision = true)
+            label("Texte : " + (recommended?.title ?: "Mémoire actuellement insuffisante") +
+                " · Vision : " + (visionRecommended?.title ?: "Mémoire actuellement insuffisante"))
+            label("Ces indications changent selon les applications ouvertes. Elles ne garantissent pas la vitesse ni la précision.")
+            if (!localAi.ready && localAi.canGenerate) label("Le modèle léger installé reste utilisable en attendant le modèle choisi.")
+            if (!localAi.visionReady && localAi.canLook) label("La vision utilise le modèle léger installé si le modèle choisi n’est pas prêt.")
+            if (recommended != null && recommended != chosen) button("Choisir " + recommended.title + " pour le texte") {
+                if (localAi.selectProfile(recommended)) render()
+                else notice("Attends la fin du téléchargement.")
+            }
+        }
+        label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
+        localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
+        localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
+        if (!chosen.supportsVision) {
+            label("Heretic · ${chosen.modelMb} Mo · Texte hors ligne · Android 9+ ARM64", strong = true)
+            label("Version communautaire de jordanwoodson. Les refus sont réduits. Vérifie les réponses importantes. Le téléchargement est contrôlé par SHA-256.")
+            label("Prévois 1 900 Mio de RAM disponible pour ce modèle. Le modèle léger, si installé, prend le relais quand la mémoire manque et peut gérer les images avec son module de vision.")
+        } else label("${chosen.modelMb} Mo texte · ${chosen.projectorMb} Mo vision · ARM64 · Android 9+")
         if (chosen == LocalModelProfile.ADVANCED) {
             label("Le 2B peut améliorer les réponses mais demande plus de mémoire et peut être plus lent. Les seuils de RAM sont provisoires ; reviens au modèle léger si nécessaire.")
         }
@@ -949,14 +1174,14 @@ class MainActivity : Activity() {
             button("Interrompre le téléchargement") { localAi.cancelDownload() }
         } else if (localAi.ready) {
             label(if (localAi.visionReady) "Texte et vision installés." else "Moteur texte installé.")
-            if (!localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            if (chosen.supportsVision && !localAi.visionReady) button("Ajouter la vision · ${chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
             button("Retirer le modèle") {
-                confirm("Retirer ${chosen.title} de cet appareil ? L’autre modèle sera conservé.") { localAi.remove() }
+                confirm("Retirer ${chosen.title} de cet appareil ? Les autres modèles seront conservés.") { localAi.remove() }
             }
         } else {
             label(localAi.status ?: "Après le téléchargement, tu peux discuter hors ligne dans OMNIAI.")
-            button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
-            button("Installer le texte seul · ${chosen.modelMb} Mo") { localAi.download() }
+            if (chosen.supportsVision) button("Installer texte et vision · ${chosen.modelMb + chosen.projectorMb} Mo", primary = true) { localAi.download(vision = true) }
+            button("Installer le texte seul · ${chosen.modelMb} Mo", primary = !chosen.supportsVision) { localAi.download() }
         }
     }
 
@@ -974,14 +1199,7 @@ class MainActivity : Activity() {
     }
 
     private fun accountScreen() {
-        if (page.isNotEmpty() && !firstRun) {
-            panel.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(iconButton(Icon.BACK, "Retour au compte") { showPage("") }, dp(48), dp(48))
-                addView(displayText("Compte", 14f).apply { setPadding(dp(10), 0, 0, 0) })
-            }, -1, -2)
-            gap()
-        }
+
         when (page) {
             "memory" -> memoryScreen()
             "routines" -> routinesScreen()
@@ -998,10 +1216,29 @@ class MainActivity : Activity() {
     }
 
     private fun accountHome() {
-        label("Compte", large = true)
-        rowButton("Autorisations OMNIAI", Icon.SETTINGS) { showPage("access") }
-        rowButton("IA locale", Icon.SPARK) { openLocalAi() }
         val current = cloud.email
+        panel.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(displayText(current?.take(1)?.uppercase() ?: "O",24f,Palette.onAccent,true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Palette.accent,32)
+            },dp(56),dp(56))
+            addView(displayText(current?.substringBefore("@") ?: "Profil local",19f,Palette.text,true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(14),0,0,0)
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(OmniaiMark(this@MainActivity),dp(104),dp(104))
+        },-1,-2)
+        rowButton("IA locale", Icon.LAYERS,localAi.profile.title) { openLocalAi() }
+        rowButton("Mémoire", Icon.SPARK) { showPage("memory") }
+        rowButton("Routines", Icon.ANDROID) { showPage("routines") }
+        rowButton("Rappels", Icon.CLOCK) { showPage("reminders") }
+        gap()
+        label("Préférences", strong = true)
+        rowButton("Appareils et commandes", Icon.ANDROID) { switchTab("android") }
+        rowButton("Autorisations et confidentialité", Icon.SETTINGS) { showPage("access") }
+        label("Mon compte", strong = true)
         if (current == null) authForm() else {
             label(current, selectable = true)
             button("Se déconnecter") { confirm("Te déconnecter de ce compte sur cet appareil ?") {
@@ -1036,7 +1273,7 @@ class MainActivity : Activity() {
         val prefs = cloud.settings()
         observedSettings = prefs
         val account = owner
-        label("Préférences", strong = true)
+        label("Voix, langue et données", strong = true)
         rowButton("Synchronisation et réponses en ligne", Icon.WIFI) { showPage("sync_access") }
         toggle("Utiliser la mémoire de l’assistant", prefs.memory) {
             cloud.saveSettings(account, cloud.settings(account).copy(memory = it))
@@ -1053,11 +1290,18 @@ class MainActivity : Activity() {
                     render()
                 }.show()
         }
+        val textOptions = listOf("" to "Langue de l’assistant", "pt" to "Português", "ar" to "العربية")
+        val choice = localConfig.getString("text_language_$account", "")
+        button("Chat local et Supabase · " + textOptions.firstOrNull { it.first == choice }?.second.orEmpty()) {
+            AlertDialog.Builder(this).setTitle("Langue du chat sur cet appareil")
+                .setItems(textOptions.map { it.second }.toTypedArray()) { _, i ->
+                    localConfig.edit().putString("text_language_$account", textOptions[i].first).apply()
+                    render()
+                }.show()
+        }
         gap()
         label("Mes données", strong = true)
-        rowButton("Mémoire", Icon.SPARK) { showPage("memory") }
-        rowButton("Routines", Icon.ANDROID) { showPage("routines") }
-        rowButton("Rappels", Icon.CLOCK) { showPage("reminders") }
+
         rowButton("Historique des actions Android", Icon.CLOCK) { showPage("history") }
         rowButton("Documents", Icon.CHAT) { showPage("documents") }
         gap()
@@ -1155,6 +1399,13 @@ class MainActivity : Activity() {
         button(if (hasAssistantRole()) "Assistant Android par défaut · OMNIAI"
             else "Définir OMNIAI comme assistant par défaut", primary = true) { requestAssistantRole() }
         button("Tester l’assistant vocal") { startActivity(Intent(this, VoiceToolActivity::class.java)) }
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            button("Ajouter le raccourci vocal aux réglages rapides") { addVoiceTile() }
+        }
+        label("Geste Assistant ou raccourci : ouvre le vocal depuis une autre application. Le réveil local expérimental se limite à une session volontaire de cinq minutes.")
+        button("Configurer le réveil vocal local · expérimental") {
+            startActivity(Intent(this, WakeTrialActivity::class.java))
+        }
         rowButton("Autorisations OMNIAI", Icon.SETTINGS) {
             tab = "account"
             showPage("access")
@@ -1179,10 +1430,34 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun addVoiceTile() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val manager = getSystemService(android.app.StatusBarManager::class.java)
+            val component = android.content.ComponentName(this, OmniaiVoiceTile::class.java)
+            runCatching {
+                manager.requestAddTileService(component, "OMNIAI vocal",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_omniai), mainExecutor) { result ->
+                    val message = when (result) {
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Raccourci ajouté."
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Raccourci déjà présent."
+                        else -> "Raccourci non ajouté. Tu peux utiliser la modification des réglages rapides."
+                    }
+                    if (!isFinishing && !isDestroyed) notice(message)
+                }
+            }.onFailure { notice("Ouvre les réglages rapides et ajoute OMNIAI vocal avec le bouton Modifier.") }
+        } else {
+            dialog("Raccourci OMNIAI vocal", "Déroule deux fois les réglages rapides Android, touche Modifier (crayon), puis ajoute OMNIAI vocal. Le raccourci ouvre le panneau vocal après déverrouillage.")
+        }
+    }
+
     private fun finishAccessGuide() {
         localConfig.edit().putBoolean("access_guide_seen", true).apply()
         firstRun = false
-        switchTab("assistant")
+        when {
+            intent.getBooleanExtra("open_text_chat", false) -> openTextChat()
+            intent.getBooleanExtra("voice_preferences", false) -> switchTab("account")
+            else -> switchTab("assistant")
+        }
     }
 
     private fun accessWelcome() {
@@ -1301,26 +1576,26 @@ class MainActivity : Activity() {
         panel.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun hasAssistantRole(): Boolean =
-        if (Build.VERSION.SDK_INT >= 29) getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
-        else android.service.voice.VoiceInteractionService.isActiveService(this,
+    private fun hasAssistantRole(): Boolean = runCatching {
+        android.service.voice.VoiceInteractionService.isActiveService(this,
             android.content.ComponentName(this, OmniaiVoiceService::class.java))
+    }.getOrDefault(false)
 
     private fun requestAssistantRole() {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val manager = getSystemService(RoleManager::class.java)
-            if (manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !manager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                try {
-                    startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), ASSISTANT_ROLE_REQUEST)
-                    return
-                } catch (_: ActivityNotFoundException) { }
+        // AOSP declares the ASSISTANT role requestable=false. Selection belongs to system Settings.
+        // Some OEMs implement only the broader settings screen.
+        val destinations = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS,
+            Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
+        for (destination in destinations) {
+            val opened = runCatching { startActivity(Intent(destination)) }.isSuccess
+            if (opened) {
+                notice("Choisis OMNIAI dans Application d’assistance numérique ou Applications par défaut.")
+                return
             }
         }
-        val assistants = if (Build.VERSION.SDK_INT >= 24) Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
-            else Settings.ACTION_VOICE_INPUT_SETTINGS
-        runCatching { startActivity(Intent(assistants)) }.recoverCatching {
-            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-        }.onFailure { notice("Ouvre les paramètres Android, puis Applications par défaut.") }
+        dialog("Assistant Android",
+            "Ouvre les paramètres de ton téléphone, puis Applications > Applications par défaut > Assistant numérique. " +
+                "Choisis OMNIAI s’il est proposé. Si Android ne le propose pas, cette sélection est indisponible sur ton appareil.")
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -1365,10 +1640,6 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, result: Intent?) {
         super.onActivityResult(requestCode, resultCode, result)
-        if (requestCode == ASSISTANT_ROLE_REQUEST) {
-            render()
-            if (resultCode == RESULT_OK) notice("Assistant Android configuré.")
-        }
         if (requestCode == CHAT_CAMERA) {
             val file = photoOutput
             photoOutput = null
@@ -1421,7 +1692,7 @@ class MainActivity : Activity() {
         }
 
     internal fun label(text: String, large: Boolean = false, strong: Boolean = false, selectable: Boolean = false) =
-        displayText(text, if (large) 30f else if (strong) 17f else 15f,
+        displayText(text, if (large) 24f else if (strong) 17f else 15f,
             if (large || strong) Palette.text else Palette.muted, large || strong).apply {
             setTextIsSelectable(selectable)
             setLineSpacing(dp(3).toFloat(), 1f)
@@ -1457,7 +1728,7 @@ class MainActivity : Activity() {
             contentDescription = name
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             isFocusable = true
-            background = if (primary) pressedSurface(Palette.cyan, 16) else neonPanel(18)
+            background = if (primary) pressedSurface(Palette.cyan, 16) else pressedSurface(android.graphics.Color.TRANSPARENT,24)
             addView(Glyph(this@MainActivity, icon, if (primary) Palette.onCyan else Palette.text),
                 android.widget.FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             setOnClickListener { if (isEnabled) action() }
@@ -1484,7 +1755,7 @@ class MainActivity : Activity() {
     private fun rowButton(text: String, icon: Icon, detail: String? = null, action: () -> Unit) {
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(58)
+            minimumHeight = dp(54)
             setPadding(dp(13), dp(9), dp(13), dp(9))
             background = neonPanel(16)
             addView(Glyph(this@MainActivity, icon, Palette.cyan), dp(23), dp(23))
@@ -1510,7 +1781,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun toggle(text: String, value: Boolean, changed: (Boolean) -> Unit) {
+    internal fun toggle(text: String, value: Boolean, changed: (Boolean) -> Unit) {
         panel.addView(SwitchCompat(this).apply {
             this.text = text
             setTextColor(Palette.text)
@@ -1540,7 +1811,6 @@ class MainActivity : Activity() {
         const val CHAT_IMAGE = 45
         const val CHAT_CAMERA = 46
         const val VOICE_REQUEST = 20
-        const val ASSISTANT_ROLE_REQUEST = 22
     }
 }
 

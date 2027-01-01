@@ -28,6 +28,16 @@ class ImageStudioTest {
         }
     }
 
+    @Test fun fastVariantsDifferForAllThemesAndPalettes() {
+        for (theme in ArtTheme.values()) for (palette in ArtPalette.values()) {
+            val scenes = (0L..10L).map { templateScene(theme,palette,it) }
+            assertTrue(scenes.distinct().size > 1)
+            assertTrue(scenes.all { scene -> scene.shapes.all {
+                it.x >= 0 && it.y >= 0 && it.x + it.w <= 100 && it.y + it.h <= 100
+            } })
+        }
+    }
+
     private val sample = """["#101020",[["r",0,65,100,35,"#443355"],["e",10,10,15,15,"#FFCC44"],["t",0,35,70,60,"#7799AA"],["t",40,40,60,50,"#8844BB"],["e",80,10,5,5,"#FFFFFF"]]]"""
 
     @Test fun acceptsBoundedGeometricIllustration() {

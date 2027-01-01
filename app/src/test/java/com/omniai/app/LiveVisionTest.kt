@@ -40,4 +40,13 @@ class LiveVisionTest {
         assertEquals(1440 to 720, liveFrameSize(2160, 1080))
         assertEquals(720 to 1280, liveFrameSize(720, 1280))
     }
+    @Test fun privateScreenCancelsTrackedAnalysis() {
+        LiveScreenState.start()
+        try {
+            val task = AssistantOperation()
+            LiveScreenState.trackAnalysis(task)
+            LiveScreenState.update("Mot de passe", 100)
+            assertTrue(task.canceled)
+        } finally { LiveScreenState.stop() }
+    }
 }

@@ -30,16 +30,23 @@ internal enum class LocalModelProfile(
     ADVANCED("Qwen3.5-2B", "qwen3.5-2b", 1_280_835_840L, 668_227_264L,
         "1c466474d208da1a7c4b8cb87ebcdac78f160e34",
         "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7");
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"),
+    HERETIC("Qwen3.5-2B Heretic", "qwen3.5-2b-heretic", 1_270_807_936L, 0L,
+        "c166d9f30a342a379bbe3299aef938834654e1aa",
+        "dad8a69dddcd64f2221dd06ae5c46baceb31ed9bd0dec330306d77762c377cf1", "");
+
+    val supportsVision get() = projectorBytes > 0L
 
     val modelMb get() = (modelBytes + 999_999L) / 1_000_000L
     val projectorMb get() = (projectorBytes + 999_999L) / 1_000_000L
     private val baseUrl get() = "https://huggingface.co/unsloth/$title-GGUF/resolve/$revision/"
-    val modelUrl get() = baseUrl + "$title-Q4_K_M.gguf"
+    val modelUrl get() = if (this == HERETIC)
+        "https://huggingface.co/jordanwoodson/Qwen3.5-2B-heretic-GGUF/resolve/$revision/Qwen3.5-2B-heretic-Q4_K_M.gguf"
+        else baseUrl + "$title-Q4_K_M.gguf"
     val projectorUrl get() = baseUrl + "mmproj-F16.gguf"
 
     fun memoryAllows(available: Long, lowMemory: Boolean, vision: Boolean): Boolean =
-        if (this == LIGHT) inferenceMemoryBudget(available, lowMemory, vision)
+        if (vision && !supportsVision) false else if (this == LIGHT) inferenceMemoryBudget(available, lowMemory, vision)
         else !lowMemory && available >= (if (vision) 2_800L else 1_900L) * 1024 * 1024
 }
 
@@ -49,10 +56,15 @@ internal fun chooseInferenceProfile(
 ): LocalModelProfile? {
     val candidates = if (selected == LocalModelProfile.ADVANCED && preferLight)
         listOf(LocalModelProfile.LIGHT, selected)
-    else if (selected == LocalModelProfile.ADVANCED) listOf(selected, LocalModelProfile.LIGHT)
+    else if (selected != LocalModelProfile.LIGHT) listOf(selected, LocalModelProfile.LIGHT)
     else listOf(selected)
     return candidates.firstOrNull { installed(it) && it.memoryAllows(available, lowMemory, vision) }
 }
+
+internal fun recommendLocalProfile(available: Long, lowMemory: Boolean, vision: Boolean): LocalModelProfile? =
+    listOf(LocalModelProfile.ADVANCED, LocalModelProfile.LIGHT).firstOrNull {
+        it.memoryAllows(available, lowMemory, vision)
+    }
 
 internal class LocalAi(context: Context) {
     private val memory = context.getSystemService(android.app.ActivityManager::class.java)
@@ -97,16 +109,16 @@ internal class LocalAi(context: Context) {
 
     val supported get() = Build.VERSION.SDK_INT >= 28 && runtime.isFile
     fun installed(p: LocalModelProfile) = supported && model(p).length() == p.modelBytes
-    fun visionInstalled(p: LocalModelProfile) = installed(p) && visionRuntime.isFile && projector(p).length() == p.projectorBytes
+    fun visionInstalled(p: LocalModelProfile) = p.supportsVision && installed(p) && visionRuntime.isFile && projector(p).length() == p.projectorBytes
     val ready get() = installed(profile)
     val visionReady get() = visionInstalled(profile)
-    val canGenerate get() = ready || (profile == LocalModelProfile.ADVANCED && installed(LocalModelProfile.LIGHT))
-    val canLook get() = visionReady || (profile == LocalModelProfile.ADVANCED && visionInstalled(LocalModelProfile.LIGHT))
+    val canGenerate get() = ready || (profile != LocalModelProfile.LIGHT && installed(LocalModelProfile.LIGHT))
+    val canLook get() = visionReady || (profile != LocalModelProfile.LIGHT && visionInstalled(LocalModelProfile.LIGHT))
     val isDownloading get() = downloading.get()
 
     @Synchronized fun download(vision: Boolean = false) {
         val chosen = profile
-        if (!supported || (vision && !visionRuntime.isFile) || (if (vision) visionInstalled(chosen) else installed(chosen)) || !downloading.compareAndSet(false, true)) return
+        if (!supported || (vision && (!chosen.supportsVision || !visionRuntime.isFile)) || (if (vision) visionInstalled(chosen) else installed(chosen)) || !downloading.compareAndSet(false, true)) return
         downloadCanceled.set(false)
         status = "Préparation du téléchargement…"
         downloader.execute {
@@ -158,8 +170,15 @@ internal class LocalAi(context: Context) {
     fun look(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
         infer(prompt, 256, image, result)
 
-    fun lookTemporary(image: File, prompt: String, result: (Result<String>) -> Unit): AssistantOperation =
-        infer(prompt, 256, image, result, deleteImage = true)
+    fun lookTemporary(image: File, prompt: String, cachedOcr: String? = null, result: (Result<String>) -> Unit): AssistantOperation =
+        infer(prompt, 256, image, result, deleteImage = true, cachedOcr = cachedOcr)
+
+    fun availableMemoryMiB(): Long = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo).availMem / (1024L * 1024)
+
+    fun recommendedProfile(vision: Boolean = false): LocalModelProfile? {
+        val available = android.app.ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
+        return recommendLocalProfile(available.availMem, available.lowMemory, vision)
+    }
 
     // OCR does not require the language model or the vision projector.
     fun recognizeImageText(image: File, result: (Result<String>) -> Unit): AssistantOperation {
@@ -177,7 +196,7 @@ internal class LocalAi(context: Context) {
         return request
     }
 
-    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false, progress: ((String) -> Unit)? = null, deleteImage: Boolean = false): AssistantOperation {
+    private fun infer(prompt: String, maxTokens: Int, image: File?, result: (Result<String>) -> Unit, preferLight: Boolean = false, progress: ((String) -> Unit)? = null, deleteImage: Boolean = false, cachedOcr: String? = null): AssistantOperation {
         val selected = profile
         val request = AssistantOperation()
         var lastUpdate = 0L
@@ -192,7 +211,7 @@ internal class LocalAi(context: Context) {
             val answer = runCatching {
                 check(!request.canceled)
                 if (Build.VERSION.SDK_INT >= 28) {
-                    val ocr = image?.let { readImageText(it, request) }.orEmpty()
+                    val ocr = image?.let { cachedOcr?.take(1800) ?: readImageText(it, request) }.orEmpty()
                     check(!request.canceled)
                     val exact = if (image != null && requestsImageCalculation(prompt)) imageCalculation(ocr) else null
                     val guidance = if (image != null) verifiedImageGuidance(prompt, ocr) else null

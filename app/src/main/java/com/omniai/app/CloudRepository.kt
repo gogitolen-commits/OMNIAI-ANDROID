@@ -146,6 +146,28 @@ internal class CloudRepository(private val context: Context) {
         }
     }
 
+    fun requestMedia(account: String, body: JSONObject, task: AssistantOperation,
+                     result: (Result<JSONObject>) -> Unit) {
+        execute(result) {
+            check(!task.canceled && !signingOut)
+            val active = activeSession(checkNotNull(session?.takeIf { it.userId == account }))
+            check(!task.canceled && session?.userId == account && !signingOut)
+            api.media(active.access, body, task)
+        }
+    }
+
+    fun requestPhoto(account: String, body: JSONObject, operation: AssistantOperation,
+                     result: (Result<PhotoGenerationResponse>) -> Unit) {
+        execute(result) {
+            check(!operation.canceled)
+            val current = session?.takeIf { it.userId == account && !signingOut }
+                ?: error("Connecte-toi à ton compte OMNIAI.")
+            val active = activeSession(current)
+            check(!operation.canceled && session?.userId == account && !signingOut)
+            api.photo(active.access, body, operation)
+        }
+    }
+
     fun saveSettings(owner: String, settings: SettingsData) {
         val previous = data.get(owner, CloudTable.PREFERENCES, owner)
         val values = settings.encode()

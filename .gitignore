@@ -12,3 +12,6 @@ local.properties
 .env.*
 !.env.example
 .kotlin/
+
+__pycache__/
+wake-results.json

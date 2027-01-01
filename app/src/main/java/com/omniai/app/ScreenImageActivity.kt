@@ -205,8 +205,8 @@ class ScreenImageActivity : Activity() {
 
     private fun chooseLanguage() {
         val source = report?.excerpt() ?: return
-        val languages = arrayOf("Français", "English", "Español", "Deutsch", "Italiano")
-        val tags = listOf("fr", "en", "es", "de", "it")
+        val languages = arrayOf("Français", "English", "Español", "Deutsch", "Italiano", "Português", "العربية")
+        val tags = listOf("fr", "en", "es", "de", "it", "pt", "ar")
         AlertDialog.Builder(this).setTitle("Traduire le texte").setItems(languages) { _, selected ->
             analysisTask?.cancel()
             val id = ++generation

@@ -1,6 +1,25 @@
 # OMNIAI Android
 
+## 3.0.0 Preview 8 · Android ARM64
+
+Dans OMNIAI Test 8, ouvrir Compte → IA locale, sélectionner Qwen3.5-2B Heretic, puis installer le texte seul (1 271 Mo). Le fichier [GGUF communautaire](https://huggingface.co/jordanwoodson/Qwen3.5-2B-heretic-GGUF/blob/c166d9f30a342a379bbe3299aef938834654e1aa/Qwen3.5-2B-heretic-Q4_K_M.gguf) est vérifié par taille et empreinte SHA-256 après téléchargement. Les réponses peuvent être erronées. Ce profil facultatif ne modifie pas les autorisations Android.
+
+Pour tester, désactiver la préférence Apps Script et poser une question de texte hors ligne. Consulter « Dernier modèle utilisé » après génération. Si la mémoire est insuffisante, le 0.8B peut prendre le relais quand il est installé. La vision nécessite un profil distinct. Le paquet de test com.omniai.app.preview8 conserve les installations précédentes séparées et ne transfère pas leurs données locales.
+
+## 3.0.0 Preview 7 · Android ARM64
+
+L’APK de test OMNIAI Test utilise le paquet com.omniai.app.preview. L’installation est indépendante de la version publique et des anciennes préversions. Les données et modèles locaux ne sont pas transférés. Conserver les anciennes applications. Un compte partagé peut synchroniser des données selon ses réglages.
+
+Dans Compte, choisir la langue de l’assistant pour le français, l’anglais ou l’espagnol. Le réglage du chat local et Supabase propose aussi le portugais ou l’arabe sur cet appareil. Il ne change pas Apps Script ni la voix.
+
+Une fois les réponses Supabase autorisées, « Deuxième avis en ligne » envoie après confirmation le dernier message texte admissible, sans joindre l’historique ni les souvenirs. La synchronisation reste indépendante. Le libellé Qwen4 ARA exige que le serveur confirme le modèle. Son hébergement est en attente.
+
+
 OMNIAI réunit l’assistant vocal Android, les raccourcis système, l’analyse locale et les conversations Supabase. Le projet conserve le paquet `com.omniai.app`.
+
+## 3.0.0-preview.6 · PR 7
+
+[Audit des neuf branches, fonctions disponibles dans le code et tests restant sur appareil](docs/reprise-3.0.md).
 
 ## Version 2.6.0 — préversion
 
