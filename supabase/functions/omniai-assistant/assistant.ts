@@ -152,6 +152,8 @@ function fallback(input: Input): string | undefined {
 
 async function modelReply(input: Input, base: string, model: string, key: string | undefined, request: typeof fetch) {
   try {
+    const ara = model === "omniai-qwen4-ara";
+    if (ara && !key?.trim()) return null;
     const url = new URL(base);
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
     url.pathname = url.pathname.replace(/\/+$/, "") + "/chat/completions";
@@ -167,8 +169,12 @@ async function modelReply(input: Input, base: string, model: string, key: string
     const response = await request(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ model, messages: [...messages, { role: "user", content: userContent }] }),
-      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        model,
+        messages: [...messages, { role: "user", content: userContent }],
+        ...(ara ? { max_tokens: 512, stream: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+      }),
+      signal: AbortSignal.timeout(ara ? 16_000 : 12_000),
       redirect: "error",
     });
     if (!response.ok) {
@@ -176,9 +182,13 @@ async function modelReply(input: Input, base: string, model: string, key: string
       return null;
     }
     const data = object(await response.json());
+    if (ara && data?.model !== model) return null;
     const first = Array.isArray(data?.choices) ? object(data.choices[0]) : undefined;
     const result = object(first?.message)?.content;
-    return typeof result === "string" && result.trim() ? result.trim().slice(0, 32_000) : null;
+    if (typeof result !== "string") return null;
+    const answer = ara ? result.replace(/<think>[\s\S]*?<\/think>/gi, "").trim() : result.trim();
+    if (ara && /<\/?(?:think|tool_call)>/i.test(answer)) return null;
+    return answer.slice(0, 32_000) || null;
   } catch {
     return null;
   }

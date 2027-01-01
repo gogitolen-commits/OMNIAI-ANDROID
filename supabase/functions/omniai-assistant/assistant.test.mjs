@@ -90,3 +90,47 @@ test("reports missing and unavailable models separately from a fallback reply", 
   }), async (url) => String(url).includes("/auth/v1/user") ? verified() : new Response(null, { status: 503 }));
   assert.equal((await unavailable.json()).limitation, "model_unavailable");
 });
+
+const ara = {
+  OMNIAI_AI_BASE_URL: "https://ara.example/v1/",
+  OMNIAI_AI_MODEL: "omniai-qwen4-ara",
+  OMNIAI_AI_API_KEY: "mock-key",
+};
+const prompt = { language: "fr", message: "Explique la gravité." };
+
+test("ARA authenticates with server key and returns only the final text", async () => {
+  let sent;
+  const res = await handleAssistant(post(prompt), makeEnv(ara), async (url, init) => {
+    if (String(url).includes("/auth/v1/user")) return verified();
+    sent = { url: String(url), auth: init.headers.Authorization, body: JSON.parse(init.body) };
+    return Response.json({model: ara.OMNIAI_AI_MODEL, choices: [{ message: { content: "<think>privé</think>Réponse" } }]});
+  });
+  assert.deepEqual(await res.json(), {reply:"Réponse", mode:"model"});
+  assert.equal(sent.url, "https://ara.example/v1/chat/completions");
+  assert.equal(sent.auth, "Bearer mock-key");
+  assert.equal(sent.body.model, ara.OMNIAI_AI_MODEL);
+  assert.equal(sent.body.messages.at(-1).content, prompt.message);
+  assert.equal(sent.body.chat_template_kwargs.enable_thinking, false);
+  assert.equal(sent.body.max_tokens, 512);
+});
+
+test("ARA never forwards chat without credentials or HTTPS", async () => {
+  for (const config of [{OMNIAI_AI_API_KEY:""}, {OMNIAI_AI_BASE_URL:"http://ara.example"}]) {
+    let calls = 0;
+    const res = await handleAssistant(post(prompt), makeEnv({...ara,...config}), async () => {
+      calls++;
+      return verified();
+    });
+    assert.equal(calls, 1);
+    assert.equal((await res.json()).limitation, "model_unavailable");
+  }
+});
+
+test("ARA rejects wrong alias, incomplete reasoning and tool calls", async () => {
+  for (const [model, content] of [["other","ok"],[ara.OMNIAI_AI_MODEL,"<think>partial"],[ara.OMNIAI_AI_MODEL,"<tool_call>test</tool_call>"]]) {
+    const res = await handleAssistant(post(prompt), makeEnv(ara), async url =>
+      String(url).includes("/auth/v1/user") ? verified() :
+        Response.json({model, choices:[{message:{content}}]}));
+    assert.equal((await res.json()).limitation, "model_unavailable");
+  }
+});
