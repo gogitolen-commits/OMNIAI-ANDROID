@@ -237,10 +237,7 @@ class MainActivity : Activity() {
         if (chat != null) root.addView(chatHeader(chat), -1, -2)
         else if (cloud.ready && !firstRun) {
             root.addView(brandHeader(), -1, -2)
-            root.addView(navigation(), LinearLayout.LayoutParams(-1, -2).apply {
-                marginStart = dp(16)
-                marginEnd = dp(16)
-            })
+
         }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -261,6 +258,7 @@ class MainActivity : Activity() {
             else -> assistantHome()
         }
         if (chat != null) addComposer(chat)
+        if (cloud.ready && !firstRun) root.addView(navigation(), -1, -2)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
         if (bottom && chat != null) scroll.post { scroll.scrollTo(0, panel.height) }
@@ -268,47 +266,39 @@ class MainActivity : Activity() {
 
     private fun brandHeader() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(15), dp(8), dp(16), dp(12))
-        addView(OmniaiMark(this@MainActivity), dp(56), dp(54))
-        val name = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(4), 0)
-            val wordmark = android.text.SpannableString("OMNIAI").apply {
-                setSpan(android.text.style.ForegroundColorSpan(Palette.cyan), 4, 6, 0)
+        setPadding(dp(10),dp(4),dp(10),dp(4))
+        val nested = page.isNotEmpty() || allChats || tab == "android"
+        addView(iconButton(if (nested) Icon.BACK else Icon.MENU,"Navigation") {
+            when {
+                allChats -> openTextChat()
+                nested -> switchTab("account")
+                tab == "assistant" -> { allChats = true; render() }
+                else -> switchTab("android")
             }
-            addView(displayText("", 26f, Palette.text, medium = true).apply { text = wordmark })
-            addView(displayText("Assistant intelligent", 12f))
+        },dp(48),dp(48))
+        val heading = when {
+            allChats -> "Conversations"
+            tab == "assistant" -> "Chat"
+            tab == "android" -> "Android"
+            page == "memory" -> "Mémoire"
+            page == "routines" -> "Routines"
+            page == "local_ai" -> "IA locale"
+            else -> "Mon espace"
         }
-        addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(iconButton(Icon.SETTINGS, "Réglages et commandes Android") { switchTab("android") }, dp(44), dp(44))
-        addView(iconButton(Icon.ACCOUNT, "Mon compte") { switchTab("account") },
-            LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(7) })
+        addView(displayText(heading,19f,Palette.text,true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0,-2,1f))
+        if (tab == "assistant") addView(iconButton(Icon.PLUS,"Nouvelle conversation") {
+            allChats = false
+            openConversation()
+        },dp(48),dp(48))
+        else addView(iconButton(Icon.SETTINGS,"Autorisations") { switchTab("account"); showPage("access") },dp(48),dp(48))
     }
 
-    private fun navigation() = LinearLayout(this).apply {
-        setPadding(dp(3), dp(3), dp(3), dp(3))
-        background = neonPanel(26)
-        val sections = listOf(
-            Triple("assistant", "Vocal", Icon.MIC),
-            Triple("android", "Android", Icon.ANDROID),
-            Triple("account", "Compte", Icon.ACCOUNT)
-        )
-        sections.forEach { (id, name, icon) ->
-            val active = tab == id
-            val item = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER
-                contentDescription = name
-                isSelected = active
-                isFocusable = true
-                if (active) background = neonPanel(22, selected = true)
-                addView(Glyph(this@MainActivity, icon, if (active) Palette.cyan else Palette.text), dp(19), dp(19))
-                addView(displayText(name, 13f, Palette.text, active).apply {
-                    setPadding(dp(6), 0, 0, 0)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-                setOnClickListener { switchTab(id) }
-            }
-            addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
+    private fun navigation() = bottomTabs(this, if (tab == "assistant") 1 else 3) { index ->
+        when (index) {
+            0 -> openVoiceHome()
+            1 -> if (tab != "assistant" || allChats) openTextChat()
+            2 -> openImageStudio()
+            3 -> switchTab("account")
         }
     }
 
@@ -355,8 +345,7 @@ class MainActivity : Activity() {
     private fun assistantHome() {
         val conversations = db.list(owner, CloudTable.CONVERSATIONS)
         if (allChats) {
-            label("Toutes les conversations", large = true)
-            button("Nouvelle conversation", primary = true) { openConversation() }
+            if (conversations.isNotEmpty()) label("Historique", strong = true)
             if (conversations.isEmpty()) label("Aucune conversation.")
             else {
                 val query = field("Rechercher dans les titres et messages", maxLength = 100)
@@ -382,7 +371,8 @@ class MainActivity : Activity() {
             }
             return
         }
-        label("Que puis-je faire pour toi ?", large = true)
+        panel.addView(OmniaiMark(this), -1, dp(92))
+        label("Que puis-je faire pour toi ?", large = true).gravity = Gravity.CENTER
         panel.addView(composerCard(null), LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(10)
             bottomMargin = dp(16)
@@ -459,9 +449,11 @@ class MainActivity : Activity() {
         setPadding(dp(12), dp(4), dp(12), dp(7))
         addView(iconButton(Icon.BACK, "Toutes les conversations") {
             clearConversation()
+            allChats = true
             render()
         }, dp(48), dp(48))
         addView(displayText(chat.data.getString("title"), 18f, Palette.text, medium = true).apply {
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(12), 0, dp(8), 0)
@@ -581,14 +573,21 @@ class MainActivity : Activity() {
     private fun appendBubble(message: LocalRow) {
         val fromUser = message.data.optString("role") == "user"
         val bubble = displayText(message.data.getString("content"), 16f, Palette.text).apply {
-            background = rounded(if (fromUser) Palette.elevated else Palette.surface, 18)
+            if (fromUser) {
+                background = rounded(Palette.accent, 18)
+                setTextColor(Palette.onAccent)
+            } else setLinkTextColor(Palette.accent)
             setPadding(dp(14), dp(11), dp(14), dp(11))
             setLineSpacing(dp(4).toFloat(), 1f)
             maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
             setTextIsSelectable(true)
             if (!fromUser) Linkify.addLinks(this, Linkify.WEB_URLS)
         }
-        panel.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+        val messageView: View = if (fromUser) bubble else LinearLayout(this).apply {
+            addView(OmniaiMark(this@MainActivity), LinearLayout.LayoutParams(dp(36),dp(36)).apply { topMargin = dp(6) })
+            addView(bubble,-2,-2)
+        }
+        panel.addView(messageView, LinearLayout.LayoutParams(-2, -2).apply {
             gravity = if (fromUser) Gravity.END else Gravity.START
             topMargin = dp(7)
             bottomMargin = dp(5)
@@ -683,8 +682,14 @@ class MainActivity : Activity() {
                 } else if (chat == null) openConversation(message) else submit(chat, message)
             }
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
+        val tools = LinearLayout(this).apply {
+            visibility = View.GONE
+        }
+        controls.addView(iconButton(Icon.PLUS,"Pièces jointes et micro") {
+            tools.visibility = if (tools.visibility == View.GONE) View.VISIBLE else View.GONE
+        },0,LinearLayout.LayoutParams(dp(44),dp(48)))
         footer.addView(controls, -1, -2)
-        footer.addView(LinearLayout(this).apply {
+        footer.addView(tools.apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(iconButton(Icon.PHOTO, "Joindre une image") {
                 runCatching { startActivityForResult(imagePicker(), CHAT_IMAGE) }
@@ -1094,9 +1099,29 @@ class MainActivity : Activity() {
 
     private fun localAiScreen() {
         displayedModelState = modelState()
-        label("IA locale", large = true)
+        label("Sur ce téléphone", large = true)
+        val disk = android.os.StatFs(filesDir.absolutePath)
+        val free = disk.availableBytes
+        val total = disk.totalBytes.coerceAtLeast(1L)
+        label("Stockage libre   ·   " + android.text.format.Formatter.formatFileSize(this,free))
+        panel.addView(android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
+            progress = ((total-free)*100/total).toInt()
+            contentDescription = "Stockage utilisé · $progress %"
+        }, -1, dp(12))
         val chosen = localAi.profile
         label("Modèle actif : " + chosen.title, strong = true)
+        LocalModelProfile.values().sortedByDescending { it == chosen }.forEach { profile ->
+            val mode = when (profile) {
+                LocalModelProfile.LIGHT -> "Léger"
+                LocalModelProfile.ADVANCED -> "Avancé"
+                LocalModelProfile.HERETIC -> "Texte seul"
+            }
+            val installed = if (localAi.installed(profile)) " · installé" else ""
+            button("${profile.title}  ·  ${profile.modelMb} Mo  ·  $mode$installed", primary = chosen == profile) {
+                if (localAi.selectProfile(profile)) render()
+                else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
+            }
+        }
         if (localAi.supported) {
             label("RAM disponible maintenant : ${localAi.availableMemoryMiB()} Mio (estimation Android).")
             val recommended = localAi.recommendedProfile()
@@ -1114,18 +1139,6 @@ class MainActivity : Activity() {
         label("Choisis le moteur selon les ressources de ton téléphone. En mode avancé, OMNIAI peut utiliser le modèle léger s’il est installé pour les commandes simples ou si la mémoire manque.")
         localAi.lastInferenceProfile?.let { label("Dernier modèle utilisé : " + it.title) }
         localAi.lastInferenceMillis?.let { label("Dernière génération : ${it / 1000.0} s") }
-        LocalModelProfile.values().forEach { profile ->
-            val mode = when (profile) {
-                LocalModelProfile.LIGHT -> "Léger"
-                LocalModelProfile.ADVANCED -> "Avancé"
-                LocalModelProfile.HERETIC -> "Texte seul"
-            }
-            val installed = if (localAi.installed(profile)) " · installé" else ""
-            button("$mode · ${profile.title}$installed", primary = chosen == profile) {
-                if (localAi.selectProfile(profile)) render()
-                else notice("Attends la fin du téléchargement ou interromps-le avant de changer de modèle.")
-            }
-        }
         if (!chosen.supportsVision) {
             label("Heretic · ${chosen.modelMb} Mo · Texte hors ligne · Android 9+ ARM64", strong = true)
             label("Version communautaire de jordanwoodson. Les refus sont réduits. Vérifie les réponses importantes. Le téléchargement est contrôlé par SHA-256.")
@@ -1168,14 +1181,7 @@ class MainActivity : Activity() {
     }
 
     private fun accountScreen() {
-        if (page.isNotEmpty() && !firstRun) {
-            panel.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(iconButton(Icon.BACK, "Retour au compte") { showPage("") }, dp(48), dp(48))
-                addView(displayText("Compte", 14f).apply { setPadding(dp(10), 0, 0, 0) })
-            }, -1, -2)
-            gap()
-        }
+
         when (page) {
             "memory" -> memoryScreen()
             "routines" -> routinesScreen()
@@ -1192,11 +1198,29 @@ class MainActivity : Activity() {
     }
 
     private fun accountHome() {
-        label("Compte", large = true)
-        rowButton("Autorisations OMNIAI", Icon.SETTINGS) { showPage("access") }
-        rowButton("IA locale", Icon.SPARK) { openLocalAi() }
-        if (!firstRun) rowButton("Chat texte et conversations", Icon.CHAT) { openTextChat() }
         val current = cloud.email
+        panel.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(displayText(current?.take(1)?.uppercase() ?: "O",24f,Palette.onAccent,true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Palette.accent,32)
+            },dp(56),dp(56))
+            addView(displayText(current?.substringBefore("@") ?: "Profil local",19f,Palette.text,true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(14),0,0,0)
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(OmniaiMark(this@MainActivity),dp(104),dp(104))
+        },-1,-2)
+        rowButton("IA locale", Icon.LAYERS,localAi.profile.title) { openLocalAi() }
+        rowButton("Mémoire", Icon.SPARK) { showPage("memory") }
+        rowButton("Routines", Icon.ANDROID) { showPage("routines") }
+        rowButton("Rappels", Icon.CLOCK) { showPage("reminders") }
+        gap()
+        label("Préférences", strong = true)
+        rowButton("Appareils et commandes", Icon.ANDROID) { switchTab("android") }
+        rowButton("Autorisations et confidentialité", Icon.SETTINGS) { showPage("access") }
+        label("Mon compte", strong = true)
         if (current == null) authForm() else {
             label(current, selectable = true)
             button("Se déconnecter") { confirm("Te déconnecter de ce compte sur cet appareil ?") {
@@ -1231,7 +1255,7 @@ class MainActivity : Activity() {
         val prefs = cloud.settings()
         observedSettings = prefs
         val account = owner
-        label("Préférences", strong = true)
+        label("Voix, langue et données", strong = true)
         rowButton("Synchronisation et réponses en ligne", Icon.WIFI) { showPage("sync_access") }
         toggle("Utiliser la mémoire de l’assistant", prefs.memory) {
             cloud.saveSettings(account, cloud.settings(account).copy(memory = it))
@@ -1259,9 +1283,7 @@ class MainActivity : Activity() {
         }
         gap()
         label("Mes données", strong = true)
-        rowButton("Mémoire", Icon.SPARK) { showPage("memory") }
-        rowButton("Routines", Icon.ANDROID) { showPage("routines") }
-        rowButton("Rappels", Icon.CLOCK) { showPage("reminders") }
+
         rowButton("Historique des actions Android", Icon.CLOCK) { showPage("history") }
         rowButton("Documents", Icon.CHAT) { showPage("documents") }
         gap()
@@ -1648,7 +1670,7 @@ class MainActivity : Activity() {
         }
 
     internal fun label(text: String, large: Boolean = false, strong: Boolean = false, selectable: Boolean = false) =
-        displayText(text, if (large) 30f else if (strong) 17f else 15f,
+        displayText(text, if (large) 24f else if (strong) 17f else 15f,
             if (large || strong) Palette.text else Palette.muted, large || strong).apply {
             setTextIsSelectable(selectable)
             setLineSpacing(dp(3).toFloat(), 1f)
@@ -1684,7 +1706,7 @@ class MainActivity : Activity() {
             contentDescription = name
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             isFocusable = true
-            background = if (primary) pressedSurface(Palette.cyan, 16) else neonPanel(18)
+            background = if (primary) pressedSurface(Palette.cyan, 16) else pressedSurface(android.graphics.Color.TRANSPARENT,24)
             addView(Glyph(this@MainActivity, icon, if (primary) Palette.onCyan else Palette.text),
                 android.widget.FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             setOnClickListener { if (isEnabled) action() }
@@ -1711,7 +1733,7 @@ class MainActivity : Activity() {
     private fun rowButton(text: String, icon: Icon, detail: String? = null, action: () -> Unit) {
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(58)
+            minimumHeight = dp(54)
             setPadding(dp(13), dp(9), dp(13), dp(9))
             background = neonPanel(16)
             addView(Glyph(this@MainActivity, icon, Palette.cyan), dp(23), dp(23))
@@ -1737,7 +1759,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun toggle(text: String, value: Boolean, changed: (Boolean) -> Unit) {
+    internal fun toggle(text: String, value: Boolean, changed: (Boolean) -> Unit) {
         panel.addView(SwitchCompat(this).apply {
             this.text = text
             setTextColor(Palette.text)

@@ -77,7 +77,7 @@ internal class VoicePanel(
     private var visualFile: File? = null
     private val visualTurns = mutableListOf<Pair<String, String>>()
     private val voiceTurns = ArrayDeque<LocalAiTurn>()
-    private val phase = display("PRÊT", 13f, Palette.cyan).apply {
+    private val phase = display("À toi de parler", if (voiceHome) 23f else 16f, Palette.text).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private var generation = 0
@@ -88,7 +88,7 @@ internal class VoicePanel(
     private val wakeBadge = display("●  MICRO LOCAL · HEY OMNIAI", 13f, Palette.cyan).apply { visibility = GONE }
     private lateinit var surface: View
     private val orb = VoiceOrb(context)
-    private val title = display("OMNIAI", 24f, Palette.text)
+    private val title = display("OMNIAI", 19f, Palette.text).apply { letterSpacing = .16f }
     private val status = display("Dis une commande Android.", 15f, Palette.muted).apply {
         maxLines = Int.MAX_VALUE
         setTextIsSelectable(true)
@@ -150,11 +150,35 @@ internal class VoicePanel(
 
     init {
         if (immersive) background = GalaxyBackground() else setBackgroundColor(0x280B0618)
+        val optionsPanel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (voiceHome) GONE else VISIBLE
+        }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(19), dp(12), dp(19), dp(16))
             background = if (immersive) null else rounded(Palette.background, 32, Palette.outline)
+            if (voiceHome) {
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    fun top(icon: Icon, name: String, action: () -> Unit) {
+                        addView(FrameLayout(context).apply {
+                            contentDescription = name
+                            isFocusable = true
+                            background = pressedSurface(0,24)
+                            addView(Glyph(context,icon,Palette.text),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
+                            setOnClickListener { action() }
+                        },dp(48),dp(48))
+                    }
+                    top(Icon.MENU,"Options vocales et Vision Live") {
+                        optionsPanel.visibility = if (optionsPanel.visibility == GONE) VISIBLE else GONE
+                    }
+                    addView(title,LinearLayout.LayoutParams(0,-2,1f))
+                    top(Icon.ACCOUNT,"Mon espace") { pauseForMedia(); openSettings?.invoke() }
+                },-1,-2)
+                addView(optionsPanel,-1,-2)
+            } else {
             openSettings?.let { settings ->
                 addView(button("Réglages et modèles IA", Palette.elevated, Palette.text) {
                     pauseForMedia()
@@ -173,18 +197,24 @@ internal class VoicePanel(
                     studio(null)
                 }, LinearLayout.LayoutParams(-1, dp(48)))
             }
-            addView(orb, dp(if (immersive) 230 else 145), dp(if (immersive) 230 else 145))
+                addView(title,-1,-2)
+            }
+            val diameter = if (voiceHome) minOf(320,resources.configuration.screenWidthDp-68,
+                (resources.configuration.screenHeightDp*.4f).toInt()).coerceAtLeast(130) else if (immersive) 215 else 145
+            addView(orb,dp(diameter),dp(diameter))
             if (voiceHome) {
                 orb.contentDescription = "Démarrer ou mettre en pause le microphone"
                 orb.isFocusable = true
                 orb.setOnClickListener { toggleMicrophone() }
             }
-            addView(title, -1, -2)
+
             addView(phase, -1, -2)
             if (voiceHome) {
-                addView(button("Langue du vocal", Palette.elevated, Palette.text) { chooseVoiceLanguage() }, -1, dp(48))
-                addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
-                addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
+                optionsPanel.addView(button("Langue du vocal", Palette.elevated, Palette.text) { chooseVoiceLanguage() }, -1, dp(48))
+                optionsPanel.addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
+                gallery?.let { pick -> optionsPanel.addView(button("Joindre une image",Palette.elevated,Palette.text) { pauseForMedia(); pick() },-1,dp(48)) }
+                optionsPanel.addView(button("Fermer l’assistant",Palette.elevated,Palette.text) { stopAndClose() },-1,dp(48))
+                optionsPanel.addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     active = true
                     status.text = "Réponse interrompue. Micro en pause ; touche Micro pour reprendre."
@@ -211,7 +241,7 @@ internal class VoicePanel(
                 addView(options, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
             liveCapture?.let { start ->
-                addView(button("Vision Live · démarrer / arrêter", Palette.elevated, Palette.text) {
+                (if (voiceHome) optionsPanel else this).addView(button("Vision Live · démarrer / arrêter", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     start()
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
@@ -224,19 +254,24 @@ internal class VoicePanel(
                     if (command.isNotEmpty()) execute(command)
                 }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
             }
-            if (voiceHome) {
-                editor.visibility = GONE
-                addView(button("Écrire une demande", Palette.elevated, Palette.text) {
-                    editor.visibility = if (editor.visibility == VISIBLE) GONE else VISIBLE
-                    if (editor.visibility == VISIBLE) input.requestFocus()
-                }, -1, dp(48))
-            }
+            if (voiceHome) editor.visibility = GONE
             addView(editor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             val controls = LinearLayout(context).apply {
                 gravity = Gravity.CENTER
                 fun control(icon: Icon, name: String, action: () -> Unit) {
-                    addView(voiceControl(icon, name, action), LinearLayout.LayoutParams(0, dp(68), 1f))
+                    addView(voiceControl(icon, name, action), LinearLayout.LayoutParams(0, dp(if (voiceHome) 84 else 72), 1f))
                 }
+                if (voiceHome) {
+                    control(Icon.KEYBOARD,"Écrire une demande") {
+                        editor.visibility = if (editor.visibility == GONE) VISIBLE else GONE
+                        if (editor.visibility == VISIBLE) {
+                            input.requestFocus()
+                            input.post { context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(input,0) }
+                        }
+                    }
+                    control(Icon.MIC,"Microphone") { toggleMicrophone() }
+                    camera?.let { take -> control(Icon.CAMERA,"Caméra") { pauseForMedia(); take() } }
+                } else {
                 camera?.let { control(Icon.CAMERA, "Caméra") { pauseForMedia(); it() } }
                 gallery?.let { control(Icon.PHOTO, "Image") { pauseForMedia(); it() } }
                 control(Icon.MIC, "Micro") { toggleMicrophone() }
@@ -248,8 +283,12 @@ internal class VoicePanel(
                     else status.text = "Pour parler de l’écran d’une autre application, ouvre OMNIAI avec le geste Assistant depuis cette application."
                 }
                 control(Icon.STOP, "Arrêter") { stopAndClose() }
+                }
             }
             addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            if (voiceHome) liveCapture?.let { start ->
+                addView(button("Vision Live",Palette.surface,Palette.text) { pauseForMedia(); start() },-2,dp(48))
+            }
         }
         if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             val trigger = button("Écouter « Hey OMNIAI »", Palette.elevated, Palette.text) {
@@ -272,7 +311,7 @@ internal class VoicePanel(
                 }
             }
             wakeButton = trigger
-            card.addView(trigger, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
+            (if (voiceHome) optionsPanel else card).addView(trigger, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
         val width = if (resources.configuration.screenWidthDp >= 600) dp(560) else -1
         surface = card
@@ -281,9 +320,25 @@ internal class VoicePanel(
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(card, FrameLayout.LayoutParams(-1, -2))
         }
+        if (voiceHome) {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(scroll,LinearLayout.LayoutParams(width,0,1f))
+                addView(bottomTabs(context,0) { i ->
+                    if (i != 0) pauseForMedia()
+                    when (i) {
+                        1 -> openTextChat?.invoke()
+                        2 -> openImageStudio?.invoke(null)
+                        3 -> openSettings?.invoke()
+                    }
+                }, -1,-2)
+            },-1,-1)
+        } else {
         addView(scroll, LayoutParams(width, -2, (if (immersive) Gravity.CENTER_VERTICAL else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(12), dp(8), dp(12), dp(12))
         })
+        }
     }
 
     fun activate(listenNow: Boolean = true) {
@@ -456,8 +511,8 @@ internal class VoicePanel(
             handler.postDelayed({ if (id == generation) endWake("Écoute terminée.") },
                 (wakeUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         }
-        phase.text = "●  MICRO LOCAL ACTIF"
-        status.text = if (wake) "Dis « OMNIAI » ou « Hey OMNIAI »." else "Je t’écoute…"
+                phase.text = if (wake) "Mot d’activation" else "Je t’écoute"
+                status.text = if (wake) "Dis « OMNIAI » ou « Hey OMNIAI »." else "Micro local actif"
         utterance.text = ""
         orb.listening(true)
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -1255,13 +1310,14 @@ internal class VoicePanel(
         gravity = Gravity.CENTER
         contentDescription = label
         isFocusable = true
-        val circle = FrameLayout(context).apply {
-            background = pressedSurface(Palette.elevated, 24)
-            addView(Glyph(context, icon, if (icon == Icon.STOP) 0xffff9ab8.toInt() else Palette.cyan),
-                FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
-        }
-        addView(circle, dp(44), dp(44))
-        addView(display(label, 12f, Palette.muted))
+        val main = voiceHome && icon == Icon.MIC
+        val size = dp(if (main) 76 else if (voiceHome) 54 else 44)
+        val symbol = dp(if (main) 31 else 23)
+        addView(FrameLayout(context).apply {
+            background = pressedSurface(if (main) Palette.accent else Palette.background, 48, if (main) Palette.accent else Palette.outline)
+            addView(Glyph(context,icon,if (main) Palette.onAccent else Palette.text),FrameLayout.LayoutParams(symbol,symbol,Gravity.CENTER))
+        },size,size)
+        if (!voiceHome) addView(display(label,12f,Palette.muted))
         setOnClickListener { action() }
     }
 
@@ -1293,20 +1349,7 @@ private class VoiceOrb(context: Context) : View(context) {
     private var animation: ValueAnimator? = null
     private var pulse = 0f
     private var rms = 0f
-    private var fillShader: Shader? = null
-    private var ringShader: Shader? = null
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val x = w / 2f
-        val y = h / 2f
-        val radius = minOf(x, y) * .55f
-        if (radius <= 0) return
-        fillShader = RadialGradient(x - radius * .45f, y - radius * .5f, radius * 1.85f,
-            intArrayOf(0xff275177.toInt(), 0xff261754.toInt(), 0xff361575.toInt()), null, Shader.TileMode.CLAMP)
-        ringShader = android.graphics.LinearGradient(x - radius, y, x + radius, y,
-            Palette.cyan, Palette.accent, Shader.TileMode.CLAMP)
-    }
+    private val knot = context.getDrawable(R.drawable.omniai_knot)!!.mutate()
 
     fun working() {
         listening(true)
@@ -1342,23 +1385,21 @@ private class VoiceOrb(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val x = width / 2f
-        val y = height / 2f
-        val radius = minOf(x, y) * (0.55f + pulse * 0.025f + rms * 0.045f)
-        paint.alpha = 255
-        paint.style = Paint.Style.FILL
-        paint.shader = fillShader
-        canvas.drawCircle(x, y, radius, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = resources.displayMetrics.density * 1.4f
-        paint.shader = ringShader
-        for (ring in 0..3) {
-            paint.alpha = if (ring == 0) 255 else (78 - ring * 13 + pulse * 20).toInt()
-            canvas.drawCircle(x, y, radius * (1 + ring * .2f), paint)
+        val d = minOf(width,height)
+        val side = (d * (.9f + .025f*pulse + .04f*rms)).toInt()
+        val x = width/2
+        val y = height*45/100
+        knot.setBounds(x-side/2,y-side/2,x+side/2,y+side/2)
+        knot.draw(canvas)
+        paint.color = Palette.accent
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = d*.006f
+        for (i in -17..17) {
+            val wave = kotlin.math.abs(kotlin.math.sin(i*1.72f+pulse*6.28f))
+            val h = d*(.003f+(.029f+rms*.03f)*wave*(1f-kotlin.math.abs(i)/18f))
+            val cx = x+i*d*.019f
+            canvas.drawLine(cx,height*.94f-h,cx,height*.94f+h,paint)
         }
-        paint.alpha = 255
-        drawInfinity(canvas, x, y, radius * .76f, paint)
-        paint.shader = null
     }
 
     override fun onDetachedFromWindow() {

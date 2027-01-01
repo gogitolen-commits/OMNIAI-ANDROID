@@ -1,16 +1,16 @@
 <resources>
     <style name="AppTheme" parent="Theme.MaterialComponents.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#0D081F</item>
-        <item name="android:colorAccent">#4AEEFF</item>
-        <item name="colorPrimary">#4AEEFF</item>
-        <item name="colorOnPrimary">#24163F</item>
-        <item name="colorSecondary">#4AEEFF</item>
-        <item name="colorSurface">#241644</item>
+        <item name="android:windowBackground">#08090D</item>
+        <item name="android:colorAccent">#B9AEFF</item>
+        <item name="colorPrimary">#B9AEFF</item>
+        <item name="colorOnPrimary">#100E1C</item>
+        <item name="colorSecondary">#B9AEFF</item>
+        <item name="colorSurface">#181820</item>
         <item name="colorOnSurface">#F6F3FF</item>
-        <item name="colorControlActivated">#4AEEFF</item>
-        <item name="android:navigationBarColor">#0D081F</item>
-        <item name="android:statusBarColor">#0D081F</item>
+        <item name="colorControlActivated">#B9AEFF</item>
+        <item name="android:navigationBarColor">#08090D</item>
+        <item name="android:statusBarColor">#08090D</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="VoiceToolTheme" parent="AppTheme">

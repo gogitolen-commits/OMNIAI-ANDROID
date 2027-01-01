@@ -204,7 +204,7 @@ class ImageStudioActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val p = (20 * resources.displayMetrics.density).toInt()
             setPadding(p, p, p, p)
-            setBackgroundColor(Color.rgb(16, 12, 32))
+            setBackgroundColor(Palette.background)
         }
         fun label(text: String, size: Float = 15f) = TextView(this).apply {
             this.text = text
@@ -214,6 +214,11 @@ class ImageStudioActivity : Activity() {
         }.also { column.addView(it) }
         fun button(text: String, action: () -> Unit) = Button(this).apply {
             this.text = text
+            isAllCaps = false
+            backgroundTintList = null
+            background = pressedSurface(Palette.surface,14,Palette.outline)
+            setTextColor(Palette.text)
+            minHeight = (48*resources.displayMetrics.density).toInt()
             setOnClickListener { action() }
         }.also { column.addView(it, -1, -2) }
         fun spinner(title: String, values: List<String>): Spinner {
@@ -222,13 +227,28 @@ class ImageStudioActivity : Activity() {
                 adapter = ArrayAdapter(this@ImageStudioActivity, android.R.layout.simple_spinner_dropdown_item, values)
             }.also { column.addView(it, -1, -2) }
         }
-        label("OMNIAI · Studio images", 25f)
-        label("Qwen compose une illustration géométrique originale. Le rendu est créé sur ton appareil. Ce mode ne génère pas de photographies.")
-        button("Retour à OMNIAI") { finish() }
-        button("Studio IA · vidéo, photo et retouche") {
-            if (operation == null && !segmenting) startActivity(mediaIntent(this, "text_video", ""))
-        }
-        button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
+        fun px(n: Int) = (n*resources.displayMetrics.density).toInt()
+        label("Studio",22f).gravity = android.view.Gravity.CENTER
+        column.addView(LinearLayout(this).apply {
+            listOf("Images","Vidéos","Retouches").forEachIndexed { i, name ->
+                addView(Button(this@ImageStudioActivity).apply {
+                    text = name
+                    isAllCaps = false
+                    textSize = 13f
+                    setPadding(0,0,0,0)
+                    backgroundTintList = null
+                    background = pressedSurface(if (i == 0) Palette.accent else Palette.background,24)
+                    setTextColor(if (i == 0) Palette.onAccent else Palette.text)
+                    setOnClickListener {
+                        if (operation == null && !segmenting && i != 0)
+                            startActivity(mediaIntent(this@ImageStudioActivity,if (i == 1) "text_video" else "image_edit",""))
+                    }
+                },LinearLayout.LayoutParams(0,px(48),1f))
+            }
+        },-1,-2)
+        label("Illustration géométrique sur l’appareil ou photo avec un moteur distant.")
+        val previewIndex = column.childCount
+
         engineChoice = spinner("Moteur", engines.map { it.label })
         photoInfo = label("Photo : moteur distant à vérifier. Décris un animal, un paysage ou un objet (ex. chat noir, montagne, fleurs).")
         fun photoField(hintText: String, max: Int) = android.widget.EditText(this).apply {
@@ -263,7 +283,10 @@ class ImageStudioActivity : Activity() {
         themeChoice = spinner("Thème · illustrations", ArtTheme.values().map { it.label })
         paletteChoice = spinner("Palette", ArtPalette.values().map { it.label })
         formatChoice = spinner("Format", listOf("Carré · 768 × 768", "Paysage · 1024 × 576", "Portrait · 576 × 1024"))
-        generate = button("Générer une illustration IA") { createArt() }
+        generate = button("Créer") { createArt() }.apply {
+            background = pressedSurface(Palette.accent,14)
+            setTextColor(Palette.onAccent)
+        }
         button("Nouvelle variante IA") { createArt(variation = true) }
         button("Bibliothèque locale") { showLibrary() }
         button("Importer une image à modifier") { pickImage() }
@@ -275,7 +298,10 @@ class ImageStudioActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
         }
-        column.addView(preview, -1, -2)
+        preview.background = rounded(Palette.surface,18)
+        preview.clipToOutline = true
+        column.addView(preview,previewIndex,LinearLayout.LayoutParams(-1,px(240)))
+        button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
         button("Modifier : rotation, miroir, couleurs") { editImage() }
         button("Comparer avec la version précédente") {
             val before = previousEdit ?: return@button
@@ -303,7 +329,23 @@ class ImageStudioActivity : Activity() {
                     exportArt()
                 }.show()
         }.apply { isEnabled = false }
-        setContentView(ScrollView(this).apply { addView(column); isFillViewport = true })
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.background)
+            addView(ScrollView(this@ImageStudioActivity).apply { addView(column); isFillViewport = true }, LinearLayout.LayoutParams(-1,0,1f))
+            addView(bottomTabs(this@ImageStudioActivity,2) { i ->
+                if (i != 2 && operation == null && !segmenting) {
+                    if (i == 0) startActivity(Intent(this@ImageStudioActivity,VoiceToolActivity::class.java)
+                        .putExtra("voice_home",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    else startActivity(Intent(this@ImageStudioActivity,MainActivity::class.java)
+                        .putExtra(if (i == 1) "open_text_chat" else "voice_preferences",true)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    finish()
+                }
+            }, -1,-2)
+        }
+        shell.fitSystemEdges()
+        setContentView(shell)
         val incoming = intent.getStringExtra("photo_prompt")
         if (incoming != null) {
             photoPrompt.setText(incoming.take(600))

@@ -480,6 +480,7 @@ class VoiceToolActivity : Activity() {
                     if (prompt != null) putExtra("photo_prompt", prompt)
                 })
             })
+        if (voiceHome) panel.fitSystemEdges()
         setContentView(panel)
         panel.post {
             val routine = intent.getStringExtra("routine_id")

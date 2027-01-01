@@ -100,7 +100,20 @@ class LiveVisionConsentActivity : Activity() {
             finish()
             return
         }
-        AlertDialog.Builder(this).setTitle("Démarrer Vision Live ?")
+        val hero = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(Palette.background)
+            val unit = resources.displayMetrics.density
+            addView(OmniaiMark(this@LiveVisionConsentActivity), -1, (96*unit).toInt())
+            addView(android.widget.TextView(this@LiveVisionConsentActivity).apply {
+                text = "Vision Live"
+                textSize = 22f
+                setTextColor(Palette.text)
+                setPadding(0,0,0,(12*unit).toInt())
+            })
+        }
+        AlertDialog.Builder(this).setCustomTitle(hero)
             .setMessage("Choisis une application à partager si Android le propose. Sinon, tout l’écran peut être visible. Évite les écrans privés, mots de passe et paiements. OMNIAI garde uniquement la dernière image acceptée et son texte en mémoire pendant la session. Sur ta demande, une image temporaire sert à l’analyse locale puis est supprimée ; aucune capture n’est synchronisée. Tu peux arrêter le partage dans la notification.")
             .setNegativeButton("Annuler") { _, _ -> finish() }
             .setPositiveButton("Continuer") { _, _ ->

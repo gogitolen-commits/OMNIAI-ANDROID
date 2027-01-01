@@ -1,3 +1,3 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="OMNIAI Test 8" tools:replace="android:label" />
+    <application android:label="OMNIAI 4" tools:replace="android:label" />
 </manifest>

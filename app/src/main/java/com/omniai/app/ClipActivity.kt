@@ -48,15 +48,20 @@ class ClipActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 68, 36, 68)
-            setBackgroundColor(0xff100c24.toInt())
+            setBackgroundColor(Palette.background)
         }
         fun label(value: String) = TextView(this).apply {
             text = value
             textSize = 17f
-            setTextColor(0xff64ebff.toInt())
+            setTextColor(Palette.accent)
             column.addView(this)
         }
         fun action(value: String, click: () -> Unit) = Button(this).apply {
+            isAllCaps = false
+            backgroundTintList = null
+            background = pressedSurface(Palette.surface,14,Palette.outline)
+            setTextColor(Palette.text)
+            minHeight = (48*resources.displayMetrics.density).toInt()
             text = value
             setOnClickListener { click() }
             column.addView(this, -1, -2)

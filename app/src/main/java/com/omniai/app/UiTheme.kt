@@ -14,18 +14,22 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.view.Gravity
+import android.content.Context
 
 internal object Palette {
-    val background = Color.rgb(13, 8, 31)
-    val surface = Color.rgb(29, 20, 58)
-    val elevated = Color.rgb(53, 31, 91)
-    val outline = Color.rgb(91, 62, 139)
-    val text = Color.rgb(246, 243, 255)
-    val muted = Color.rgb(181, 174, 202)
-    val accent = Color.rgb(183, 125, 255)
-    val onAccent = Color.rgb(36, 22, 63)
-    val cyan = Color.rgb(62, 239, 255)
-    val onCyan = Color.rgb(6, 37, 51)
+    val background = 0xff08090D.toInt()
+    val surface = 0xff15161D.toInt()
+    val elevated = 0xff20212B.toInt()
+    val outline = 0xff33343E.toInt()
+    val text = 0xffF7F7FA.toInt()
+    val muted = 0xffB8B8C8.toInt()
+    val accent = 0xffB9AEFF.toInt()
+    val onAccent = 0xff100E1C.toInt()
+    val cyan = 0xffB9AEFF.toInt()
+    val onCyan = 0xff100E1C.toInt()
 }
 
 internal fun View.rounded(color: Int, radius: Int, border: Int = Color.TRANSPARENT) =
@@ -39,7 +43,7 @@ internal fun View.pressedSurface(color: Int, radius: Int, border: Int = Color.TR
     RippleDrawable(ColorStateList.valueOf(0x24FFFFFF), rounded(color, radius, border), rounded(Color.WHITE, radius))
 
 internal enum class Icon {
-    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER, CAMERA, PHOTO, SCREEN, STOP
+    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER, CAMERA, PHOTO, SCREEN, STOP, MENU, KEYBOARD, LAYERS
 }
 
 internal class Glyph(context: android.content.Context, private val icon: Icon, private val tint: Int) : View(context) {
@@ -159,6 +163,16 @@ internal class Glyph(context: android.content.Context, private val icon: Icon, p
                 lines(canvas, 12.5f, 8f, 9.5f, 12.5f, 13.5f, 12.5f, 11f, 16f)
             }
             Icon.FOLDER -> lines(canvas, 3f, 19f, 3f, 5f, 9f, 5f, 12f, 8f, 21f, 8f, 21f, 19f, 3f, 19f)
+            Icon.MENU -> for (i in 6..18 step 6) canvas.drawLine(3f,i.toFloat(),21f,i.toFloat(),paint)
+            Icon.KEYBOARD -> {
+                canvas.drawRoundRect(2f,5f,22f,19f,3f,3f,paint)
+                for(i in 6..18 step 4) canvas.drawPoint(i.toFloat(),10f,paint)
+                canvas.drawLine(8f,14f,16f,14f,paint)
+            }
+            Icon.LAYERS -> {
+                lines(canvas,2f,8f,12f,3f,22f,8f,12f,13f,2f,8f)
+                for (y in listOf(12f,16f)) lines(canvas,2f,y,12f,y+5f,22f,y)
+            }
         }
         canvas.restore()
     }
@@ -172,93 +186,58 @@ internal class Glyph(context: android.content.Context, private val icon: Icon, p
 }
 
 internal fun View.neonPanel(radius: Int, strong: Boolean = false, selected: Boolean = false): Drawable {
-    val colors = when {
-        selected -> intArrayOf(0xFF6037A4.toInt(), 0xFF215675.toInt())
-        strong -> intArrayOf(0xFF4C2385.toInt(), 0xFF261641.toInt())
-        else -> intArrayOf(0xFF2C2151.toInt(), 0xFF211739.toInt())
-    }
-    val edge = if (selected) Palette.cyan else if (strong) Palette.accent else Palette.outline
-    val face = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
-        cornerRadius = radius * resources.displayMetrics.density
-        setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), edge)
-    }
-    return RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), face, rounded(Color.WHITE, radius))
+    return pressedSurface(if (selected || strong) Palette.elevated else Palette.surface,
+        radius.coerceAtMost(16), if (selected) Palette.accent else Palette.outline)
 }
 
-internal class GalaxyBackground : Drawable() {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val curve = Path()
+internal class GalaxyBackground : android.graphics.drawable.ColorDrawable(Palette.background)
 
-    override fun draw(canvas: Canvas) {
-        val w = bounds.width().toFloat()
-        val h = bounds.height().toFloat()
-        if (w <= 0 || h <= 0) return
-        canvas.save()
-        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-        canvas.drawColor(Palette.background)
-        glow(canvas, w * .91f, -h * .02f, w * .78f, 0x554437D1, w, h)
-        glow(canvas, -.18f * w, .92f * h, w * .62f, 0x704C1C92, w, h)
-        glow(canvas, 1.08f * w, 1.04f * h, w * .45f, 0x702D5DBB, w, h)
-        paint.shader = LinearGradient(w * .48f, h * .25f, w, 0f,
-            intArrayOf(0x00382B86, 0x804671E8.toInt(), 0x0059C8FF), null, Shader.TileMode.CLAMP)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.1f
-        curve.reset()
-        curve.moveTo(w * .43f, h * .21f)
-        curve.quadTo(w * .69f, h * .038f, w, -h * .028f)
-        canvas.drawPath(curve, paint)
-        paint.shader = null
-        paint.style = Paint.Style.FILL
-        canvas.restore()
-    }
-
-    private fun glow(canvas: Canvas, x: Float, y: Float, radius: Float, color: Int, w: Float, h: Float) {
-        paint.shader = RadialGradient(x, y, radius, color, Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
-    }
-
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-    override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun getOpacity() = PixelFormat.OPAQUE
-}
-
-private val infinity = Path().apply {
-    moveTo(0f, 0f)
-    cubicTo(-8f, -13f, -18f, -15f, -21f, -5f)
-    cubicTo(-25f, 9f, -13f, 16f, 0f, 0f)
-    cubicTo(13f, -16f, 25f, -9f, 21f, 5f)
-    cubicTo(18f, 15f, 8f, 13f, 0f, 0f)
-    close()
-}
-
-private val infinityGradient = LinearGradient(-22f, -12f, 22f, 12f,
-    intArrayOf(Palette.accent, 0xFF6857FF.toInt(), Palette.cyan), null, Shader.TileMode.CLAMP)
-private val infinityStrokes = floatArrayOf(10f, 7.5f, 5.3f, 1.3f)
-private val infinityOpacities = intArrayOf(28, 54, 245, 185)
-
-internal fun drawInfinity(canvas: Canvas, x: Float, y: Float, radius: Float, paint: Paint) {
-    canvas.save()
-    canvas.translate(x, y)
-    canvas.scale(radius / 22f, radius / 22f)
-    paint.style = Paint.Style.STROKE
-    paint.strokeCap = Paint.Cap.ROUND
-    paint.strokeJoin = Paint.Join.ROUND
-    paint.shader = infinityGradient
-    for (index in infinityStrokes.indices) {
-        paint.strokeWidth = infinityStrokes[index]
-        paint.alpha = infinityOpacities[index]
-        canvas.drawPath(infinity, paint)
-    }
-    paint.shader = null
-    paint.alpha = 255
-    canvas.restore()
-}
-
-internal class OmniaiMark(context: android.content.Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+internal class OmniaiMark(context: Context) : View(context) {
+    private val knot = context.getDrawable(R.drawable.omniai_knot)!!.mutate()
     override fun onDraw(canvas: Canvas) {
-        drawInfinity(canvas, width / 2f, height / 2f, minOf(width, height) * .39f, paint)
+        val d = minOf(width,height)
+        knot.setBounds((width-d)/2,(height-d)/2,(width+d)/2,(height+d)/2)
+        knot.draw(canvas)
+    }
+}
+
+internal fun bottomTabs(ctx: Context, active: Int, select: (Int) -> Unit) = LinearLayout(ctx).apply {
+    fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
+    orientation = LinearLayout.VERTICAL
+    setBackgroundColor(Palette.background)
+    addView(View(ctx).apply { setBackgroundColor(Palette.outline) }, -1, 1)
+    addView(LinearLayout(ctx).apply {
+        val tabs = listOf("Voix" to Icon.MIC, "Chat" to Icon.CHAT, "Studio" to Icon.LAYERS, "Espace" to Icon.ACCOUNT)
+        tabs.forEachIndexed { i, (name, symbol) ->
+            val tint = if (active == i) Palette.accent else Palette.text
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isSelected = active == i
+                isFocusable = true
+                contentDescription = name
+                minimumHeight = px(64)
+                setPadding(0,px(8),0,px(7))
+                background = pressedSurface(Color.TRANSPARENT, 18)
+                addView(Glyph(ctx,symbol,tint), px(23), px(23))
+                addView(TextView(ctx).apply {
+                    text = name
+                    textSize = 12f
+                    setTextColor(tint)
+                    setPadding(0,px(3),0,0)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                setOnClickListener { select(i) }
+            },LinearLayout.LayoutParams(0,-2,1f))
+        }
+    }, -1,-2)
+}
+
+internal fun View.fitSystemEdges() {
+    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+        val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+            androidx.core.view.WindowInsetsCompat.Type.ime() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+        view.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+        insets
     }
 }

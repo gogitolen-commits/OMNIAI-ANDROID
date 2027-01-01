@@ -58,16 +58,21 @@ class MediaAiActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 80, 36, 80)
-            setBackgroundColor(0xff100c24.toInt())
+            setBackgroundColor(Palette.background)
         }
         fun button(title: String, action: () -> Unit) = Button(this).apply {
             text = title
+            isAllCaps = false
+            backgroundTintList = null
+            background = pressedSurface(Palette.surface,14,Palette.outline)
+            setTextColor(Palette.text)
+            minHeight = (48*resources.displayMetrics.density).toInt()
             setOnClickListener { action() }
             column.addView(this)
         }
         status = TextView(this).apply {
             textSize = 17f
-            setTextColor(0xff65ebff.toInt())
+            setTextColor(Palette.accent)
             text = "Studio IA · serveur externe requis. Aucune génération avant ton accord."
             column.addView(this)
         }
