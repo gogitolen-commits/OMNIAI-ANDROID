@@ -171,8 +171,9 @@ internal class VoicePanel(
                             setOnClickListener { action() }
                         },dp(48),dp(48))
                     }
-                    top(Icon.MENU,"Options vocales et Vision Live") {
+                    top(Icon.MENU,"Options vocales et galerie") {
                         optionsPanel.visibility = if (optionsPanel.visibility == GONE) VISIBLE else GONE
+                        orb.visibility = if (optionsPanel.visibility == VISIBLE) GONE else VISIBLE
                     }
                     addView(title,LinearLayout.LayoutParams(0,-2,1f))
                     top(Icon.ACCOUNT,"Mon espace") { pauseForMedia(); openSettings?.invoke() }
@@ -213,7 +214,7 @@ internal class VoicePanel(
                 optionsPanel.addView(button("Langue du vocal", Palette.elevated, Palette.text) { chooseVoiceLanguage() }, -1, dp(48))
                 optionsPanel.addView(button("Débit de la voix", Palette.elevated, Palette.text) { chooseSpeechRate() }, -1, dp(48))
                 gallery?.let { pick -> optionsPanel.addView(button("Joindre une image",Palette.elevated,Palette.text) { pauseForMedia(); pick() },-1,dp(48)) }
-                optionsPanel.addView(button("Fermer l’assistant",Palette.elevated,Palette.text) { stopAndClose() },-1,dp(48))
+                optionsPanel.addView(button("Terminer la session",Palette.elevated,Palette.text) { stopAndClose() },-1,dp(48))
                 optionsPanel.addView(button("Interrompre la réponse", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     active = true
@@ -241,7 +242,7 @@ internal class VoicePanel(
                 addView(options, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
             liveCapture?.let { start ->
-                (if (voiceHome) optionsPanel else this).addView(button("Vision Live · démarrer / arrêter", Palette.elevated, Palette.text) {
+                if (!voiceHome) addView(button("Vision Live · démarrer / arrêter", Palette.elevated, Palette.text) {
                     pauseForMedia()
                     start()
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
@@ -287,7 +288,7 @@ internal class VoicePanel(
             }
             addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             if (voiceHome) liveCapture?.let { start ->
-                addView(button("Vision Live",Palette.surface,Palette.text) { pauseForMedia(); start() },-2,dp(48))
+                addView(button("Vision Live  ·  démarrer / arrêter",Palette.surface,Palette.text) { pauseForMedia(); start() },-2,dp(48))
             }
         }
         if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

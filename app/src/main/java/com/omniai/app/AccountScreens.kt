@@ -126,9 +126,9 @@ internal fun routineAction(last: VoiceCommand): String? = when (last) {
 }
 
 internal fun MainActivity.routinesScreen() {
-    label("Tes automatisations", large = true).apply {
-        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xffffbf9a.toInt(),0xff8d739c.toInt(),0xff242039.toInt(),Palette.surface)).apply { cornerRadius = dp(18).toFloat() }
+    label("Mes routines", large = true).apply {
+        background = Dawn()
+        clipToOutline = true
         setPadding(dp(18),dp(90),dp(18),dp(16))
     }
     gap()

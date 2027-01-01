@@ -43,7 +43,7 @@ internal fun View.pressedSurface(color: Int, radius: Int, border: Int = Color.TR
     RippleDrawable(ColorStateList.valueOf(0x24FFFFFF), rounded(color, radius, border), rounded(Color.WHITE, radius))
 
 internal enum class Icon {
-    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER, CAMERA, PHOTO, SCREEN, STOP, MENU, KEYBOARD, LAYERS
+    BACK, MORE, PLUS, CHAT, ANDROID, ACCOUNT, MIC, SEND, SPARK, SETTINGS, WIFI, BLUETOOTH, CLOCK, CHEVRON, BATTERY, FOLDER, CAMERA, PHOTO, SCREEN, STOP, MENU, KEYBOARD, LAYERS, PIN
 }
 
 internal class Glyph(context: android.content.Context, private val icon: Icon, private val tint: Int) : View(context) {
@@ -163,6 +163,10 @@ internal class Glyph(context: android.content.Context, private val icon: Icon, p
                 lines(canvas, 12.5f, 8f, 9.5f, 12.5f, 13.5f, 12.5f, 11f, 16f)
             }
             Icon.FOLDER -> lines(canvas, 3f, 19f, 3f, 5f, 9f, 5f, 12f, 8f, 21f, 8f, 21f, 19f, 3f, 19f)
+            Icon.PIN -> {
+                lines(canvas,14f,3f,21f,10f,18f,10f,14f,14f,14f,19f,5f,10f,10f,10f,14f,6f,14f,3f)
+                canvas.drawLine(4f,20f,9.5f,14.5f,paint)
+            }
             Icon.MENU -> for (i in 6..18 step 6) canvas.drawLine(3f,i.toFloat(),21f,i.toFloat(),paint)
             Icon.KEYBOARD -> {
                 canvas.drawRoundRect(2f,5f,22f,19f,3f,3f,paint)
@@ -231,6 +235,49 @@ internal fun bottomTabs(ctx: Context, active: Int, select: (Int) -> Unit) = Line
             },LinearLayout.LayoutParams(0,-2,1f))
         }
     }, -1,-2)
+}
+
+internal class Dawn : Drawable() {
+    private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ridge = Path()
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0 || h <= 0) return
+        brush.shader = RadialGradient(w*.54f,h*.45f,w*.61f,intArrayOf(0xffffdf9d.toInt(),0xffffaa99.toInt(),0xff9285bb.toInt()),null,Shader.TileMode.CLAMP)
+        canvas.drawRect(bounds,brush)
+        brush.shader = null
+        brush.color = 0xfffff5cc.toInt()
+        canvas.drawCircle(w*.54f,h*.44f,h*.11f,brush)
+        for (j in 0..3) {
+            ridge.reset()
+            ridge.moveTo(0f,h)
+            for (i in 0..120) {
+                val t = i/120f
+                val y = .45f+j*.10f+.08f*kotlin.math.sin(9f*t+j*2f)+.03f*kotlin.math.cos(t*24f+j)+.006f*kotlin.math.sin(i*4f)
+                ridge.lineTo(t*w,h*y)
+            }
+            ridge.lineTo(w,h)
+            ridge.close()
+            brush.color = when (j) {
+                0 -> 0xff997493.toInt()
+                1 -> 0xff695982.toInt()
+                2 -> 0xff43385b.toInt()
+                else -> 0xff221e36.toInt()
+            }
+            canvas.drawPath(ridge,brush)
+        }
+        brush.shader = LinearGradient(0f,h*.45f,0f,h,0x00171822,0xff171822.toInt(),Shader.TileMode.CLAMP)
+        canvas.drawRect(bounds,brush)
+        brush.shader = null
+    }
+    override fun getOutline(outline: android.graphics.Outline) {
+        outline.setRoundRect(bounds,bounds.height()*.12f)
+    }
+    override fun setAlpha(alpha: Int) { brush.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { brush.colorFilter = colorFilter }
+    @Suppress("DEPRECATION")
+    override fun getOpacity() = PixelFormat.OPAQUE
 }
 
 internal fun View.fitSystemEdges() {

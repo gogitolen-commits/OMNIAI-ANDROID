@@ -342,21 +342,26 @@ class MainActivity : Activity() {
         chatCount = 80
     }
 
+    private fun pinKey(row: LocalRow) = "pin_${row.owner}_${row.id}"
+    private fun pinned(row: LocalRow) = localConfig.getBoolean(pinKey(row),false)
+
     private fun assistantHome() {
-        val conversations = db.list(owner, CloudTable.CONVERSATIONS)
+        val conversations = db.list(owner, CloudTable.CONVERSATIONS).sortedByDescending { pinned(it) }
         if (allChats) {
-            if (conversations.isNotEmpty()) label("Historique", strong = true)
+            
             if (conversations.isEmpty()) label("Aucune conversation.")
             else {
-                val query = field("Rechercher dans les titres et messages", maxLength = 100)
+                val query = field("Rechercher", maxLength = 100)
                 val account = owner
                 val last = db.list(account, CloudTable.MESSAGES)
                     .groupBy { it.data.optString("conversation_id") }
                 val rows = mutableListOf<Pair<LocalRow, View>>()
+                val headings = mutableListOf<View>()
                 val empty = label("Aucun résultat.").apply { visibility = View.GONE }
-                button("Rechercher") {
-                    if (owner != account) return@button
+                query.doAfterTextChanged {
+                    if (owner != account) return@doAfterTextChanged
                     val term = VoiceCommands.normalize(query.text.toString())
+                    headings.forEach { it.visibility = if (term.isBlank()) View.VISIBLE else View.GONE }
                     for ((row, view) in rows) {
                         val match = term.isBlank() || VoiceCommands.normalize(row.data.optString("title")).contains(term) ||
                             last[row.id].orEmpty().any { VoiceCommands.normalize(it.data.optString("content")).contains(term) }
@@ -364,7 +369,12 @@ class MainActivity : Activity() {
                     }
                     empty.visibility = if (rows.none { it.second.visibility == View.VISIBLE }) View.VISIBLE else View.GONE
                 }
+                var group: Boolean? = null
                 for (row in conversations) {
+                    if (group != pinned(row)) {
+                        group = pinned(row)
+                        headings.add(label(if (group == true) "Épinglées" else "Récentes",strong = true))
+                    }
                     conversationRow(row, last[row.id]?.firstOrNull()?.data?.optString("content"))
                     rows.add(row to panel.getChildAt(panel.childCount - 1))
                 }
@@ -386,7 +396,7 @@ class MainActivity : Activity() {
 
     private fun conversationRow(row: LocalRow, preview: String? =
         messages(row.owner, row.id).lastOrNull()?.data?.optString("content")) {
-        rowButton(row.data.getString("title"), Icon.CHAT, preview) {
+        rowButton(row.data.getString("title"), if (pinned(row)) Icon.PIN else Icon.CHAT, preview) {
             clearConversation()
             conversation = row.id
             render(bottom = true)
@@ -461,10 +471,18 @@ class MainActivity : Activity() {
         val menu = iconButton(Icon.MORE, "Options de la conversation") {}
         menu.setOnClickListener {
             PopupMenu(this@MainActivity, menu, Gravity.END).apply {
+                val pin = this.menu.add(if (pinned(chat)) "Désépingler" else "Épingler")
                 this.menu.add("Supprimer la conversation")
                 setOnMenuItemClickListener {
+                    if (it == pin) {
+                        val value = !pinned(chat)
+                        localConfig.edit().putBoolean(pinKey(chat),value).apply()
+                        notice(if (value) "Conversation épinglée" else "Conversation désépinglée")
+                        return@setOnMenuItemClickListener true
+                    }
                     confirm("Supprimer cette conversation et ses messages ?") {
                         if (owner == chat.owner) {
+                            localConfig.edit().remove(pinKey(chat)).apply()
                             db.remove(chat)
                             cloud.changed(chat.owner)
                             clearConversation()
@@ -1435,7 +1453,11 @@ class MainActivity : Activity() {
     private fun finishAccessGuide() {
         localConfig.edit().putBoolean("access_guide_seen", true).apply()
         firstRun = false
-        if (intent.getBooleanExtra("open_text_chat", false)) openTextChat() else switchTab("assistant")
+        when {
+            intent.getBooleanExtra("open_text_chat", false) -> openTextChat()
+            intent.getBooleanExtra("voice_preferences", false) -> switchTab("account")
+            else -> switchTab("assistant")
+        }
     }
 
     private fun accessWelcome() {
