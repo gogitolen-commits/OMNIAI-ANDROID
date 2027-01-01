@@ -1,6 +1,6 @@
 type Env = (name: string) => string | undefined;
 type Turn = { role: "user" | "assistant"; content: string };
-type Input = { message: string; history: Turn[]; memories: string[]; language: "fr" | "en" | "es" };
+type Input = { message: string; history: Turn[]; memories: string[]; language: "fr" | "en" | "es" | "pt" | "ar" };
 
 const maxBytes = 96 * 1024;
 
@@ -48,7 +48,7 @@ async function readInput(request: Request): Promise<Input | null> {
     const memories = (Array.isArray(data.memories) ? data.memories : []).filter((value): value is string =>
       typeof value === "string"
     ).slice(0, 4).map((value) => value.slice(0, 600));
-    const language = data.language === "en" || data.language === "es" ? data.language : "fr";
+    const language = data.language === "en" || data.language === "es" || data.language === "pt" || data.language === "ar" ? data.language : "fr";
     return { message: data.message.trim(), history, memories, language };
   } catch {
     return null;
@@ -90,6 +90,20 @@ async function hasConfirmedEmail(
 }
 
 const assistantInfo = {
+  pt: {
+    greeting: "Olá! Como posso ajudar?", checkIn: "Tudo bem! E você?", acknowledgment: "Certo!",
+    thanks: "De nada!", farewell: "Até logo!", capabilities: "Posso ajudar com suas memórias e atalhos Android.",
+    settings: "Abra a aba Android para acessar as configurações e rotinas.", memory: "Memórias relevantes",
+    missing: "O servidor está conectado, mas ainda não há um modelo configurado.",
+    unavailable: "O modelo está indisponível. Tente novamente mais tarde.",
+  },
+  ar: {
+    greeting: "مرحبًا! كيف يمكنني مساعدتك؟", checkIn: "بخير، شكرًا! وأنت؟", acknowledgment: "حسنًا!",
+    thanks: "على الرحب والسعة!", farewell: "إلى اللقاء!", capabilities: "يمكنني مساعدتك في الذكريات واختصارات أندرويد.",
+    settings: "افتح تبويب أندرويد للوصول إلى الإعدادات والروتين.", memory: "ذكريات ذات صلة",
+    missing: "الخادم متصل لكن لم يتم إعداد نموذج بعد.",
+    unavailable: "النموذج غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.",
+  },
   fr: {
     greeting: "Salut ! Comment je peux t’aider ?",
     checkIn: "Ça va, merci ! Et toi ?",
@@ -132,6 +146,12 @@ function fallback(input: Input): string | undefined {
   const response = assistantInfo[input.language];
   const text = input.message.toLowerCase().normalize("NFD")
     .replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (/^(?:ola|oi|bom dia|مرحبا|اهلا|السلام عليكم)$/.test(text)) return response.greeting;
+  if (/^(?:tudo bem|como vai|كيف حالك)$/.test(text)) return response.checkIn;
+  if (/^(?:obrigad[oa]|شكرا)$/.test(text)) return response.thanks;
+  if (/^(?:certo|حسنا)$/.test(text)) return response.acknowledgment;
+  if (/^(?:tchau|ate logo|مع السلامة)$/.test(text)) return response.farewell;
+  if (/^(?:ajuda|مساعدة)$/.test(text)) return response.capabilities;
   if (/^(?:(?:et toi|salut|bonjour|coucou|hello|hola|hey|hi|yo) )?(?:ca va(?: bien)?|tu vas bien|est ce que tu vas bien|comment (?:ca va|vas tu|tu vas)|how (?:are you|is it going)|como (?:estas|estas tu|va todo)|que tal)$/.test(text)) {
     return response.checkIn;
   }
@@ -220,7 +240,7 @@ export async function handleAssistant(request: Request, env: Env, fetcher: typeo
   const model = env("OMNIAI_AI_MODEL");
   if (base && model) {
     const reply = await modelReply(input, base, model, env("OMNIAI_AI_API_KEY"), fetcher);
-    if (reply) return json({ reply, mode: "model" });
+    if (reply) return json({ reply, mode: "model", ...(model === "omniai-qwen4-ara" ? { engine: model } : {}) });
   }
   const reply = fallback(input);
   if (reply) return json({ reply, mode: "fallback" });

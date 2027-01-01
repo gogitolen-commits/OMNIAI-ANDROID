@@ -542,6 +542,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        if (!sending && !lastIsUser && assistantState.image == null && creationMessage != null &&
+            creationMessage.length <= SERVER_CHAT_MESSAGE_LIMIT && allowCloudReplies() &&
+            MemoryRecall.explicitMemory(creationMessage) == null && imageCreationRequest(creationMessage) == null &&
+            mediaMode(creationMessage) == null && KnowledgeSearch.query(creationMessage) == null &&
+            Calculator.answer(creationMessage) == null) {
+            button("Deuxième avis en ligne · message seul") {
+                confirm("Envoyer le dernier message à Supabase et au moteur configuré, sans joindre l’historique ni les souvenirs ? La synchronisation du compte reste indépendante.") {
+                    if (!sending && owner == chat.owner && conversation == chat.id && allowCloudReplies() &&
+                        this@MainActivity.messages(chat.owner, chat.id).lastOrNull()?.id == messages.lastOrNull()?.id) {
+                        sendToAssistant(chat, creationMessage, emptyList(), preferServer = true, isolated = true)
+                    }
+                }
+            }
+        }
     }
 
     private fun emptyChat(parent: LinearLayout, title: String, detail: String) {
@@ -866,7 +880,7 @@ class MainActivity : Activity() {
         sendToAssistant(chat, message, prior)
     }
 
-    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>, preferServer: Boolean = false) {
+    private fun sendToAssistant(chat: LocalRow, message: String, prior: List<LocalRow>, preferServer: Boolean = false, isolated: Boolean = false) {
         if (sending) return
         chatFeedback = null
         if (owner != chat.owner || (preferServer && !allowCloudReplies())) return
@@ -902,11 +916,12 @@ class MainActivity : Activity() {
             } else searchWikipedia(chat, query, prefs.language)
             return
         }
-        val memories = if (prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
+        val memories = if (!isolated && prefs.memory) MemoryRecall.relevant(message, db.list(chat.owner, CloudTable.MEMORIES),
             prior.lastOrNull { it.data.optString("role") == "user" }?.data?.optString("content").orEmpty())
             else emptyList()
         val recalled = memories.map { it.data.getString("content") }
-        val localReply = { localAssistantReply(message, recalled, prefs.language) }
+        val chatLanguage = resolveTextLanguage(prefs.language, localConfig.getString("text_language_${chat.owner}", null))
+        val localReply = { localAssistantReply(message, recalled, chatLanguage) }
         val external = useAppsScript() && !preferServer
         val local = localAi.canGenerate && !external && !preferServer
         val limit = if (local) LOCAL_CHAT_MESSAGE_LIMIT else SERVER_CHAT_MESSAGE_LIMIT
@@ -918,7 +933,7 @@ class MainActivity : Activity() {
             return
         }
         if (local) {
-            generateLocalReply(chat, message, prior, recalled, prefs.language)
+            generateLocalReply(chat, message, prior, recalled, chatLanguage)
             return
         }
         if (!external && (chat.owner == GUEST || !allowCloudReplies())) {
@@ -942,16 +957,19 @@ class MainActivity : Activity() {
                 if (owner == chat.owner && db.get(chat.owner, CloudTable.CONVERSATIONS, chat.id) != null) {
                     result.onSuccess { answer ->
                         when (answer.limitation) {
-                            "model_not_configured" -> explainMissingModel(chat)
+                            "model_not_configured" -> {
+                                appendReply(chat, answer.reply)
+                                chatFeedback = ChatFeedback(chat.id, "Supabase · Aucun modèle configuré", retryAfterNotice = true)
+                            }
                             "model_unavailable" -> {
-                                appendReply(chat, "Le modèle du serveur est temporairement indisponible. Tu peux relancer ta demande.")
+                                appendReply(chat, answer.reply)
                                 chatFeedback = ChatFeedback(chat.id, "Le modèle IA est temporairement indisponible.", retryAfterNotice = true)
                             }
                             else -> {
                                 appendReply(chat, answer.reply)
                                 if (answer.mode == "fallback") {
                                     chatFeedback = ChatFeedback(chat.id, "Supabase · Réponse de base, sans modèle")
-                                } else chatFeedback = ChatFeedback(chat.id, if (external) "Google Apps Script · Réponse en ligne" else "Supabase · Réponse du modèle en ligne")
+                                } else chatFeedback = ChatFeedback(chat.id, if (external) "Google Apps Script · Réponse en ligne" else if (answer.ara) "Qwen4 ARA · En ligne" else "Supabase · Réponse du modèle en ligne")
                             }
                         }
                     }.onFailure {
@@ -976,7 +994,7 @@ class MainActivity : Activity() {
                 main.post { finishReply(result) }
             }
         } else {
-            val payload = assistantPayload(message, prior, memories, prefs.language)
+            val payload = assistantPayload(message, prior, memories, chatLanguage)
             cloud.askAssistant(chat.owner, payload, task, finishReply)
         }
     }
@@ -1214,6 +1232,15 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Langue de l’assistant")
                 .setItems(languages.map { it.second }.toTypedArray()) { _, i ->
                     cloud.saveSettings(account, cloud.settings(account).copy(language = languages[i].first))
+                    render()
+                }.show()
+        }
+        val textOptions = listOf("" to "Langue de l’assistant", "pt" to "Português", "ar" to "العربية")
+        val choice = localConfig.getString("text_language_$account", "")
+        button("Chat local et Supabase · " + textOptions.firstOrNull { it.first == choice }?.second.orEmpty()) {
+            AlertDialog.Builder(this).setTitle("Langue du chat sur cet appareil")
+                .setItems(textOptions.map { it.second }.toTypedArray()) { _, i ->
+                    localConfig.edit().putString("text_language_$account", textOptions[i].first).apply()
                     render()
                 }.show()
         }

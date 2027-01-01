@@ -1,5 +1,14 @@
 # OMNIAI Android
 
+## 3.0.0 Preview 7 · Android ARM64
+
+L’APK de test OMNIAI Test utilise le paquet com.omniai.app.preview. L’installation est indépendante de la version publique et des anciennes préversions. Les données et modèles locaux ne sont pas transférés. Conserver les anciennes applications. Un compte partagé peut synchroniser des données selon ses réglages.
+
+Dans Compte, choisir la langue de l’assistant pour le français, l’anglais ou l’espagnol. Le réglage du chat local et Supabase propose aussi le portugais ou l’arabe sur cet appareil. Il ne change pas Apps Script ni la voix.
+
+Une fois les réponses Supabase autorisées, « Deuxième avis en ligne » envoie après confirmation le dernier message texte admissible, sans joindre l’historique ni les souvenirs. La synchronisation reste indépendante. Le libellé Qwen4 ARA exige que le serveur confirme le modèle. Son hébergement est en attente.
+
+
 OMNIAI réunit l’assistant vocal Android, les raccourcis système, l’analyse locale et les conversations Supabase. Le projet conserve le paquet `com.omniai.app`.
 
 ## 3.0.0-preview.6 · PR 7

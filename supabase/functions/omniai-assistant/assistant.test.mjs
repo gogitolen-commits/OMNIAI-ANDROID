@@ -105,7 +105,7 @@ test("ARA authenticates with server key and returns only the final text", async 
     sent = { url: String(url), auth: init.headers.Authorization, body: JSON.parse(init.body) };
     return Response.json({model: ara.OMNIAI_AI_MODEL, choices: [{ message: { content: "<think>privé</think>Réponse" } }]});
   });
-  assert.deepEqual(await res.json(), {reply:"Réponse", mode:"model"});
+  assert.deepEqual(await res.json(), {reply:"Réponse", mode:"model", engine:"omniai-qwen4-ara"});
   assert.equal(sent.url, "https://ara.example/v1/chat/completions");
   assert.equal(sent.auth, "Bearer mock-key");
   assert.equal(sent.body.model, ara.OMNIAI_AI_MODEL);
@@ -154,4 +154,11 @@ test("direct answers policy remains separate from user content and Android permi
   assert.ok(!system[0].content.includes(question));
   assert.ok(payload.messages.at(-1).content.includes(question));
   assert.equal(payload.tools, undefined);
+});
+
+test("Portuguese and Arabic chat fallback respects the selected locale", async () => {
+  for (const [language,message,reply] of [["pt","Olá!","Olá! Como posso ajudar?"],["ar","شكرًا","على الرحب والسعة!"]]) {
+    const res = await handleAssistant(post({message, language}), makeEnv(), async () => verified());
+    assert.deepEqual(await res.json(), {reply, mode:"fallback"});
+  }
 });
