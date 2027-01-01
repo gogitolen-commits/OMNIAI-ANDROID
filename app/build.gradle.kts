@@ -13,15 +13,15 @@ android {
         applicationId = "com.omniai.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "4.0.0-preview.1"
+        versionCode = 28
+        versionName = "4.0.0-preview.2"
         if (providers.gradleProperty("omniaiArm64Only").orNull == "true") {
             ndk.abiFilters.add("arm64-v8a")
         }
     }
 
     buildTypes.getByName("debug") {
-        applicationIdSuffix = ".preview4"
+        applicationIdSuffix = ".preview4b"
     }
 
     sourceSets.getByName("main") {

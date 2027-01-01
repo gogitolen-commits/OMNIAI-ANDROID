@@ -226,6 +226,7 @@ internal fun bottomTabs(ctx: Context, active: Int, select: (Int) -> Unit) = Line
                 addView(Glyph(ctx,symbol,tint), px(23), px(23))
                 addView(TextView(ctx).apply {
                     text = name
+                    gravity = Gravity.CENTER
                     textSize = 12f
                     setTextColor(tint)
                     setPadding(0,px(3),0,0)

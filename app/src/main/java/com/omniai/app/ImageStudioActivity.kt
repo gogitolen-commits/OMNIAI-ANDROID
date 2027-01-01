@@ -113,7 +113,7 @@ internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): Ar
             repeat(8) { shape("e", r.nextInt(95), r.nextInt(95), 2 + r.nextInt(3), 2 + r.nextInt(3), 4) }
         }
         ArtTheme.LANDSCAPE -> {
-            shape("e", 60, 10, 23, 23, 4)
+            shape("e", 12 + r.nextInt(62), 5 + r.nextInt(14), 23, 23, 4)
             shape("t", 0, 23, 75, 69, 1)
             shape("t", 38, 36, 62, 57, 2)
             shape("t", 0, 45, 60, 55, 3)
@@ -126,6 +126,7 @@ internal fun templateScene(theme: ArtTheme, palette: ArtPalette, seed: Long): Ar
         }
         ArtTheme.FLORAL -> {
             shape("r", 48, 44, 4, 50, 2)
+            repeat(5) { shape("e",r.nextInt(90),r.nextInt(88),5,5,1) }
             shape("e", 22, 59, 29, 12, 2)
             shape("e", 49, 67, 29, 13, 2)
             shape("e", 33, 14, 23, 30, 3)
@@ -163,6 +164,48 @@ private fun renderArt(scene: ArtScene, width: Int, height: Int): Bitmap {
 }
 
 class ImageStudioActivity : Activity() {
+    private lateinit var scroll: ScrollView
+    private val editButtons = mutableListOf<Button>()
+    private lateinit var compareButton: Button
+    private lateinit var undoButton: Button
+    private lateinit var redoButton: Button
+    private lateinit var variant: Button
+    private lateinit var quick: Button
+    private val timer = android.os.Handler(android.os.Looper.getMainLooper())
+    private var timeout: Runnable? = null
+
+    private fun clearTimer() {
+        timeout?.let { timer.removeCallbacks(it) }
+        timeout = null
+    }
+
+    private fun refreshTools() {
+        val busy = operation != null || segmenting
+        cancel.visibility = if (busy) View.VISIBLE else View.GONE
+        cancel.isEnabled = busy
+        generate.isEnabled = !busy
+        generate.alpha = if (busy) .45f else 1f
+        variant.visibility = if (busy) View.GONE else View.VISIBLE
+        quick.visibility = if (timeout != null) View.VISIBLE else View.GONE
+        engineChoice.isEnabled = !busy
+        val available = image != null && !busy
+        editButtons.forEach { it.visibility = if (available) View.VISIBLE else View.GONE }
+        compareButton.visibility = if (available && previousEdit != null) View.VISIBLE else View.GONE
+        undoButton.visibility = compareButton.visibility
+        redoButton.visibility = if (available && nextEdit != null) View.VISIBLE else View.GONE
+        save.isEnabled = available
+    }
+
+    private fun interruptFor(action: () -> Unit) {
+        if (operation == null && !segmenting) { action(); return }
+        AlertDialog.Builder(this).setTitle("Interrompre le traitement ?")
+            .setMessage("Le résultat en cours sera perdu.")
+            .setNegativeButton("Patienter",null)
+            .setPositiveButton("Interrompre") { _, _ ->
+                stopGeneration("Traitement interrompu.")
+                action()
+            }.show()
+    }
     private var operation: AssistantOperation? = null
     private var generation = 0
     private data class Revision(val bitmap: Bitmap, val title: String, val id: String?)
@@ -219,8 +262,12 @@ class ImageStudioActivity : Activity() {
             background = pressedSurface(Palette.surface,14,Palette.outline)
             setTextColor(Palette.text)
             minHeight = (48*resources.displayMetrics.density).toInt()
-            setOnClickListener { action() }
-        }.also { column.addView(it, -1, -2) }
+            setOnClickListener {
+                if (this === cancel || this === quick) action() else interruptFor(action)
+            }
+        }.also { column.addView(it, LinearLayout.LayoutParams(-1,-2).apply {
+            topMargin = (5*resources.displayMetrics.density).toInt()
+        }) }
         fun spinner(title: String, values: List<String>): Spinner {
             label(title)
             return Spinner(this).apply {
@@ -240,8 +287,9 @@ class ImageStudioActivity : Activity() {
                     background = pressedSurface(if (i == 0) Palette.accent else Palette.background,24)
                     setTextColor(if (i == 0) Palette.onAccent else Palette.text)
                     setOnClickListener {
-                        if (operation == null && !segmenting && i != 0)
+                        if (i != 0) interruptFor {
                             startActivity(mediaIntent(this@ImageStudioActivity,if (i == 1) "text_video" else "image_edit",""))
+                        }
                     }
                 },LinearLayout.LayoutParams(0,px(48),1f))
             }
@@ -250,6 +298,7 @@ class ImageStudioActivity : Activity() {
         val previewIndex = column.childCount
 
         engineChoice = spinner("Moteur", engines.map { it.label })
+        engineChoice.setSelection(engines.indexOf(StudioEngine.TEMPLATES))
         photoInfo = label("Photo : moteur distant à vérifier. Décris un animal, un paysage ou un objet (ex. chat noir, montagne, fleurs).")
         fun photoField(hintText: String, max: Int) = android.widget.EditText(this).apply {
             hint = hintText
@@ -273,7 +322,7 @@ class ImageStudioActivity : Activity() {
         photoCheck = button("Vérifier la disponibilité du moteur photo") { checkPhotoAvailability() }
         localFallback = button("Utiliser les illustrations locales à la place") {
             if (operation == null && !segmenting) {
-                val index = engines.indexOfFirst { it != StudioEngine.PHOTO && it != StudioEngine.DIFFUSION }
+                    val index = engines.indexOf(StudioEngine.TEMPLATES)
                 if (index >= 0) {
                     engineChoice.setSelection(index)
                     status.text = "Mode illustration sélectionné. Il ne produit pas de photo réaliste."
@@ -287,11 +336,22 @@ class ImageStudioActivity : Activity() {
             background = pressedSurface(Palette.accent,14)
             setTextColor(Palette.onAccent)
         }
-        button("Nouvelle variante IA") { createArt(variation = true) }
+        variant = button("Nouvelle variante") { createArt(variation = true) }
         button("Bibliothèque locale") { showLibrary() }
         button("Importer une image à modifier") { pickImage() }
         cancel = button("Annuler la génération") { stopGeneration("Génération annulée.") }.apply { isEnabled = false }
-        status = label("Prêt. Choisis un thème et une palette.")
+        quick = button("Passer au rendu rapide sans IA") {
+            stopGeneration("Qwen arrêté.")
+            engineChoice.setSelection(engines.indexOf(StudioEngine.TEMPLATES))
+            createArt(fast = true)
+        }
+        status = label("Crée une illustration ou importe une image pour la retoucher.",14f).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(px(16),px(8),px(16),px(8))
+        }
+        column.removeView(status)
+        column.removeView(cancel)
+        column.removeView(quick)
         preview = ImageView(this).apply {
             contentDescription = "Aperçu de l’illustration créée"
             adjustViewBounds = true
@@ -302,8 +362,9 @@ class ImageStudioActivity : Activity() {
         preview.clipToOutline = true
         column.addView(preview,previewIndex,LinearLayout.LayoutParams(-1,px(240)))
         button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
+        val firstTool = column.childCount
         button("Modifier : rotation, miroir, couleurs") { editImage() }
-        button("Comparer avec la version précédente") {
+        compareButton = button("Comparer avec la version précédente") {
             val before = previousEdit ?: return@button
             if (operation != null || segmenting) return@button
             val pair = LinearLayout(this).apply {
@@ -317,8 +378,8 @@ class ImageStudioActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Avant  /  Après").setView(pair)
                 .setPositiveButton("Fermer", null).show()
         }
-        button("Annuler la dernière retouche") { swapEdit(false) }
-        button("Rétablir la retouche") { swapEdit(true) }
+        undoButton = button("Annuler la dernière retouche") { swapEdit(false) }
+        redoButton = button("Rétablir la retouche") { swapEdit(true) }
         button("Détourage IA · arrière-plan de portrait") { cutoutPortrait() }
         button("Ajouter aux favoris / retirer") { toggleFavorite() }
         button("Partager l’image") { shareArt() }
@@ -329,12 +390,23 @@ class ImageStudioActivity : Activity() {
                     exportArt()
                 }.show()
         }.apply { isEnabled = false }
+        for (i in firstTool until column.childCount) editButtons.add(column.getChildAt(i) as Button)
+        // Keep photo actions next to the visible preview.
+        editButtons.forEachIndexed { index, tool ->
+            column.removeView(tool)
+            column.addView(tool,previewIndex + 1 + index)
+        }
+        refreshTools()
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.background)
-            addView(ScrollView(this@ImageStudioActivity).apply { addView(column); isFillViewport = true }, LinearLayout.LayoutParams(-1,0,1f))
+            scroll = ScrollView(this@ImageStudioActivity).apply { addView(column); isFillViewport = true }
+            addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
+            addView(status,-1,-2)
+            addView(quick,-1,-2)
+            addView(cancel,-1,-2)
             addView(bottomTabs(this@ImageStudioActivity,2) { i ->
-                if (i != 2 && operation == null && !segmenting) {
+                if (i != 2) interruptFor {
                     if (i == 0) startActivity(Intent(this@ImageStudioActivity,VoiceToolActivity::class.java)
                         .putExtra("voice_home",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
                     else startActivity(Intent(this@ImageStudioActivity,MainActivity::class.java)
@@ -375,6 +447,7 @@ class ImageStudioActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
+        clearTimer()
         operation?.cancel()
         photoStatusOperation?.cancel()
         generation++
@@ -416,7 +489,11 @@ class ImageStudioActivity : Activity() {
         formatChoice.setSelection(selectedFormat)
         themeChoice.isEnabled = !photo
         paletteChoice.isEnabled = !photo
-        generate.text = if (photo) "Générer une photo IA" else "Générer une illustration IA"
+        generate.text = when (engines.getOrNull(engineChoice.selectedItemPosition)) {
+            StudioEngine.TEMPLATES -> "Créer une illustration rapide"
+            StudioEngine.PHOTO -> "Générer une photo IA"
+            else -> "Générer une illustration IA"
+        }
         if (!photo) {
             photoStatusOperation?.cancel()
             photoStatusOperation = null
@@ -484,6 +561,7 @@ class ImageStudioActivity : Activity() {
                 val token = ++generation
                 val task = AssistantOperation()
                 operation = task
+                refreshTools()
                 generate.isEnabled = false
                 engineChoice.isEnabled = false
                 cancel.isEnabled = true
@@ -500,6 +578,7 @@ class ImageStudioActivity : Activity() {
                             return
                         }
                         operation = null
+                    refreshTools()
                         generate.isEnabled = true
                         engineChoice.isEnabled = true
                         cancel.isEnabled = false
@@ -525,9 +604,9 @@ class ImageStudioActivity : Activity() {
             }.show()
     }
 
-    private fun createArt(variation: Boolean = false) {
+    private fun createArt(variation: Boolean = false, fast: Boolean = false) {
         if (!active || operation != null || segmenting || isDeviceLocked(this)) return
-        val engine = engines[engineChoice.selectedItemPosition]
+        val engine = if (fast) StudioEngine.TEMPLATES else engines[engineChoice.selectedItemPosition]
         if (engine == StudioEngine.PHOTO) {
             createPhoto(variation)
             return
@@ -554,6 +633,7 @@ class ImageStudioActivity : Activity() {
             }) { result ->
                 if (!active || token != generation || isFinishing || isDestroyed) return@generate
                 operation = null
+                refreshTools()
                 generate.isEnabled = true
                 cancel.isEnabled = false
                 result.onSuccess {
@@ -565,41 +645,55 @@ class ImageStudioActivity : Activity() {
                 }
                 save.isEnabled = image != null
             }
+            refreshTools()
             return
         }
+        fun renderLocal(reason: String) {
+            val scene = templateScene(theme,palette,System.nanoTime())
+            showImage(renderArt(scene,size.first,size.second),"Composition rapide · " + theme.label)
+            status.text = reason + if (storeCurrent()) "Rendu sans IA enregistré." else "Rendu sans IA prêt. Exporte-le pour le garder."
+        }
         if (engine == StudioEngine.TEMPLATES) {
-            val bitmap = renderArt(templateScene(theme, palette, System.nanoTime()), size.first, size.second)
-            showImage(bitmap, "Composition rapide · " + theme.label)
-            status.text = if (storeCurrent()) "Composition sans IA enregistrée." else "Composition créée ; bibliothèque indisponible."
+            renderLocal("")
             return
         }
         if (!ai.canGenerate) {
-            status.text = "Installe Qwen dans Réglages et modèles IA ou sélectionne Composition rapide."
+            renderLocal("Qwen indisponible. ")
             return
         }
         val token = ++generation
-        generate.isEnabled = false
-        cancel.isEnabled = true
-        save.isEnabled = false
-        status.text = "Composition par Qwen en cours…"
+        status.text = "Qwen démarre… Rendu rapide sans IA après 45 s."
         val prompt = if (variation) studioPrompt(theme, palette).replace(
             "Arrange layers back to front.", "Arrange layers back to front. Create a distinct alternative composition with different positions and proportions."
         ) else studioPrompt(theme, palette)
-        operation = ai.generate(prompt, 640) { result ->
-            if (!active || token != generation || isFinishing || isDestroyed) return@generate
-            operation = null
-            generate.isEnabled = true
-            cancel.isEnabled = false
-            val output = result.mapCatching { renderArt(parseArtScene(it), size.first, size.second) }
-            output.onSuccess {
-                showImage(it, theme.label + " · " + palette.label)
-                status.text = if (storeCurrent()) "Illustration IA créée et ajoutée à la bibliothèque." else "Illustration créée ; enregistrement local indisponible."
-            }.onFailure { status.text = "Composition non valide ou moteur indisponible. Essaie à nouveau ou choisis le modèle avancé." }
-            save.isEnabled = image != null
+        val deadline = Runnable {
+            if (token == generation && active && !isFinishing && !isDestroyed) {
+                stopGeneration("Délai atteint.")
+                if (!isDeviceLocked(this)) renderLocal("Qwen trop lent. ")
+            }
         }
+        timeout = deadline
+        timer.postDelayed(deadline,45000L)
+        operation = ai.generateStreaming(prompt,640,{ partial ->
+            if (active && token == generation && timeout != null)
+                status.text = "Qwen compose · ${partial.length} caractères · limite 45 s"
+        }) { result ->
+            if (!active || token != generation || isFinishing || isDestroyed) return@generateStreaming
+            clearTimer()
+            operation = null
+            refreshTools()
+            if (isDeviceLocked(this)) { status.text = "Téléphone verrouillé."; return@generateStreaming }
+            result.mapCatching { renderArt(parseArtScene(it),size.first,size.second) }
+                .onSuccess {
+                    showImage(it,theme.label + " · " + palette.label)
+                    status.text = if (storeCurrent()) "Illustration IA enregistrée." else "Illustration prête. Exporte-la pour la garder."
+                }.onFailure { renderLocal("Réponse de Qwen inutilisable. ") }
+        }
+        refreshTools()
     }
 
     private fun stopGeneration(message: String) {
+        clearTimer()
         generation++
         segmenting = false
         operation?.cancel()
@@ -608,7 +702,7 @@ class ImageStudioActivity : Activity() {
         generate.isEnabled = true
         engineChoice.isEnabled = true
         cancel.isEnabled = false
-        save.isEnabled = image != null
+        refreshTools()
     }
 
     private fun swapEdit(redo: Boolean) {
@@ -621,6 +715,7 @@ class ImageStudioActivity : Activity() {
         val current = Revision(image ?: return, currentTitle, currentId)
         showImage(target.bitmap, target.title, target.id)
         if (redo) previousEdit = current else nextEdit = current
+        refreshTools()
         status.text = "Aperçu modifié. Les versions enregistrées restent dans la bibliothèque."
     }
 
@@ -632,7 +727,8 @@ class ImageStudioActivity : Activity() {
         image = bitmap
         preview.setImageBitmap(bitmap)
         preview.visibility = View.VISIBLE
-        save.isEnabled = true
+        refreshTools()
+        preview.post { if (!isDestroyed && !isFinishing) scroll.smoothScrollTo(0,preview.top) }
     }
 
     private fun storeCurrent(): Boolean {
@@ -715,6 +811,7 @@ class ImageStudioActivity : Activity() {
                     }
                     val token = ++generation
                     segmenting = true
+        refreshTools()
                     generate.isEnabled = false
                     cancel.isEnabled = true
                     save.isEnabled = false
@@ -722,6 +819,7 @@ class ImageStudioActivity : Activity() {
                     PortraitCutout.process(source, background) { result ->
                         if (!active || token != generation || isFinishing || isDestroyed) return@process
                         segmenting = false
+            refreshTools()
                         generate.isEnabled = true
                         cancel.isEnabled = false
                         result.onSuccess {
