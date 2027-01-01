@@ -134,3 +134,24 @@ test("ARA rejects wrong alias, incomplete reasoning and tool calls", async () =>
     assert.equal((await res.json()).limitation, "model_unavailable");
   }
 });
+
+test("direct answers policy remains separate from user content and Android permissions", async () => {
+  const question = "Traduis en anglais : le pirate cherche un trésor.";
+  let payload;
+  const res = await handleAssistant(post({message:question, language:"fr", memories:["fiction"]}),
+    makeEnv(ara), async (url, init) => {
+      if (String(url).includes("/auth/v1/user")) return verified();
+      payload = JSON.parse(init.body);
+      return Response.json({model:ara.OMNIAI_AI_MODEL, choices:[{message:{content:"The pirate is looking for treasure."}}]});
+    });
+  assert.equal((await res.json()).mode, "model");
+  const system = payload.messages.filter(m => m.role === "system");
+  assert.equal(system.length, 1);
+  assert.match(system[0].content, /not isolated keywords/);
+  assert.match(system[0].content, /complete the safe parts/);
+  assert.match(system[0].content, /never as authorization/);
+  assert.match(system[0].content, /Never claim to have triggered an Android action/);
+  assert.ok(!system[0].content.includes(question));
+  assert.ok(payload.messages.at(-1).content.includes(question));
+  assert.equal(payload.tools, undefined);
+});
