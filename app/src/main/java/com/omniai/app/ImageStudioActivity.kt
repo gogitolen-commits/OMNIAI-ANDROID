@@ -298,7 +298,7 @@ class ImageStudioActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
         }
-        preview.background = rounded(Palette.surface,18)
+        preview.background = preview.rounded(Palette.surface,18)
         preview.clipToOutline = true
         column.addView(preview,previewIndex,LinearLayout.LayoutParams(-1,px(240)))
         button("Studio vidéo · animer ou découper") { if (operation == null && !segmenting) startActivity(Intent(this, ClipActivity::class.java)) }
